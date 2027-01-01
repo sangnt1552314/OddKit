@@ -65,7 +65,13 @@ Press <kbd>⌘F</kbd> to search the tools and <kbd>Return</kbd> to open the firs
 
 ## Getting started
 
-OddKit is built from source; there are no downloads yet. You need:
+Download the app from the [v0.2.0 release](https://github.com/sangnt1552314/OddKit/releases/tag/v0.2.0), unzip it and drag `OddKit.app` into Applications. It needs macOS 15 or newer on Apple Silicon.
+
+The app is not notarized by Apple, so macOS blocks it the first time. Open it once, then go to System Settings > Privacy & Security and choose Open Anyway.
+
+### Build from source
+
+You need:
 
 - macOS 15 or newer on Apple Silicon
 - Xcode Command Line Tools 16.3 or newer: `xcode-select --install`
@@ -84,7 +90,7 @@ cd OddKit
 blood run
 ```
 
-To get a Mac app, run `./scripts/bundle-macos.sh` and drag `dist/OddKit.app` into Applications. It is meant for the Mac that built it: it is not notarized, so macOS warns about copies downloaded elsewhere.
+To get a Mac app, run `./scripts/bundle-macos.sh` and drag `dist/OddKit.app` into Applications.
 
 The first build downloads Blood's packages, and later builds work offline. Linux and Windows are untested.
 
