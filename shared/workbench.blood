@@ -1,0 +1,103 @@
+/// The input/output workspace that standard tools share. Custom tools can ignore it and build
+/// their own view.
+namespace oddkit.shared
+
+pub enum Status {
+    Empty
+    Ok { text: str }
+    Failed { text: str }
+}
+
+pub struct Workbench {
+    pub input: TextPane
+    pub output: TextPane
+    pub status: Status = .Empty
+    /// Goes up with each copy, so only the latest one clears its "Copied" label.
+    priv copies: u64 = 0
+    priv copied: bool = false
+}
+
+pub enum BenchMsg {
+    Input(ui.EditorChange)
+    Output(ui.EditorChange)
+    Focus(ui.Id)
+    Copy
+    CopyExpired(u64)
+    Clear
+}
+
+/// `key` must be unique in the app; a tool's id is a good choice.
+pub fn Workbench.new(key: str) -> Workbench {
+    Workbench { input: TextPane.new("${key}.input"), output: TextPane.new("${key}.output") }
+}
+
+/// Shows a successful result.
+pub fn Workbench.show(mut b: Workbench, move output: str, move status: str) {
+    b.output.reset(move output)
+    b.status = .Ok { text: move status }
+    b.copied = false
+}
+
+/// Shows an error and no output.
+pub fn Workbench.show_error(mut b: Workbench, move message: str) {
+    b.output.reset("")
+    b.status = .Failed { text: move message }
+    b.copied = false
+}
+
+/// Shows nothing, for when there is no input.
+pub fn Workbench.show_nothing(mut b: Workbench) {
+    b.output.reset("")
+    b.status = .Empty
+    b.copied = false
+}
+
+/// Returns whether the input text changed, which is when a tool should run again.
+pub fn Workbench.update(mut b: Workbench, move msg: BenchMsg, mut cmds: ui.Cmds<BenchMsg>, mut clip: Clipboard) -> bool {
+    match move msg {
+        .Input(change) => return b.input.apply(change)
+        .Output(change) => b.output.apply_selection(change)
+        .Focus(id) => cmds.focus(id)
+        .Copy => if !b.output.is_empty() {
+            clip.put(b.output.text())
+            b.copied = true
+            b.copies += 1
+            cmds.after(std.time.millis(1500), .CopyExpired(b.copies))
+        }
+        .CopyExpired(n) => if n == b.copies { b.copied = false }
+        .Clear => {
+            b.input.clear()
+            return true
+        }
+    }
+    false
+}
+
+/// Input above output, with the status line below. Fills the space it is given.
+pub fn Workbench.draw(b: Workbench, mut v: ui.View<BenchMsg>, input_hint: str, t: Theme) {
+    v.col("bench", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+        v.row("input_head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+            caption(mut v, "label", "INPUT", t)
+            v.space()
+            if !b.input.is_empty() { button(mut v, "clear", "Clear", .Quiet, t, .Clear) }
+        }
+        text_panel(mut v, "input", input_hint, b.input, t, { id => BenchMsg.Focus(id) }, { move c => BenchMsg.Input(move c) })
+        v.row("output_head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+            caption(mut v, "label", "OUTPUT", t)
+            v.space()
+            if !b.output.is_empty() {
+                button(mut v, "copy", if b.copied { "Copied" } else { "Copy" }, .Quiet, t, .Copy)
+            }
+        }
+        text_panel(mut v, "output", "Output", b.output, t, { id => BenchMsg.Focus(id) }, { move c => BenchMsg.Output(move c) })
+        let (line, color) = match b.status {
+            .Empty => ("", t.muted)
+            .Ok { text } => ("✓ ${text}", t.ok)
+            .Failed { text } => ("✕ ${text}", t.danger)
+        }
+        v.text_box("status", line, .Fill, .Fixed(24.0), v.style(ui.Style {
+            pad: ui.Insets { left: 0.0, top: 5.0, right: 0.0, bottom: 0.0 }
+            font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(color)
+        }))
+    }
+}

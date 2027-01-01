@@ -1,0 +1,115 @@
+/// The one place that knows which tools exist. To add a tool, add it to `Tool`, `TOOLS`,
+/// `ToolStates` and `ToolMsg`, then to the three matches below; the compiler lists any you miss.
+namespace oddkit.core
+
+@derive(Copy, Eq, Show)
+pub enum Category { Data, Encoding, Text }
+
+/// Sidebar order.
+pub const CATEGORIES: [Category; 3] = [.Data, .Encoding, .Text]
+
+pub fn Category.label(c: Category) -> str {
+    match c {
+        .Data => "DATA"
+        .Encoding => "ENCODING"
+        .Text => "TEXT"
+    }
+}
+
+/// What the shell shows about a tool. `keywords` are extra words the search matches.
+pub struct ToolInfo {
+    pub id: str
+    pub name: str
+    pub description: str
+    pub category: Category
+    pub keywords: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tool { Json, Base64, Case }
+
+pub const TOOLS: [Tool; 3] = [.Json, .Base64, .Case]
+
+/// Every tool's state, kept for as long as the app runs.
+pub struct ToolStates {
+    pub json: oddkit.tools.json_formatter.State
+    pub base64: oddkit.tools.base64.State
+    pub case: oddkit.tools.case_converter.State
+}
+
+pub enum ToolMsg {
+    Json(oddkit.tools.json_formatter.Msg)
+    Base64(oddkit.tools.base64.Msg)
+    Case(oddkit.tools.case_converter.Msg)
+}
+
+pub fn ToolStates.new() -> ToolStates {
+    ToolStates {
+        json: oddkit.tools.json_formatter.State.new()
+        base64: oddkit.tools.base64.State.new()
+        case: oddkit.tools.case_converter.State.new()
+    }
+}
+
+pub fn Tool.info(tool: Tool) -> ToolInfo {
+    match tool {
+        .Json => oddkit.tools.json_formatter.INFO
+        .Base64 => oddkit.tools.base64.INFO
+        .Case => oddkit.tools.case_converter.INFO
+    }
+}
+
+pub fn Tool.draw(tool: Tool, s: ToolStates, mut v: ui.View<ToolMsg>, t: oddkit.shared.Theme) {
+    match tool {
+        .Json => v.scope("json", { move m: oddkit.tools.json_formatter.Msg => ToolMsg.Json(move m) }) { mut v =>
+            oddkit.tools.json_formatter.draw(s.json, mut v, t)
+        }
+        .Base64 => v.scope("base64", { move m: oddkit.tools.base64.Msg => ToolMsg.Base64(move m) }) { mut v =>
+            oddkit.tools.base64.draw(s.base64, mut v, t)
+        }
+        .Case => v.scope("case", { move m: oddkit.tools.case_converter.Msg => ToolMsg.Case(move m) }) { mut v =>
+            oddkit.tools.case_converter.draw(s.case, mut v, t)
+        }
+    }
+}
+
+pub fn ToolStates.update(mut s: ToolStates, move msg: ToolMsg, mut cmds: ui.Cmds<ToolMsg>, mut clip: oddkit.shared.Clipboard) {
+    match move msg {
+        .Json(m) => {
+            let sub: ui.Cmds<oddkit.tools.json_formatter.Msg> = ui.Cmds.new()
+            oddkit.tools.json_formatter.update(mut s.json, move m, mut sub, mut clip)
+            oddkit.shared.forward(move sub, mut cmds, { move m => ToolMsg.Json(move m) })
+        }
+        .Base64(m) => {
+            let sub: ui.Cmds<oddkit.tools.base64.Msg> = ui.Cmds.new()
+            oddkit.tools.base64.update(mut s.base64, move m, mut sub, mut clip)
+            oddkit.shared.forward(move sub, mut cmds, { move m => ToolMsg.Base64(move m) })
+        }
+        .Case(m) => {
+            let sub: ui.Cmds<oddkit.tools.case_converter.Msg> = ui.Cmds.new()
+            oddkit.tools.case_converter.update(mut s.case, move m, mut sub, mut clip)
+            oddkit.shared.forward(move sub, mut cmds, { move m => ToolMsg.Case(move m) })
+        }
+    }
+}
+
+/// Whether every word of `query` appears in the tool's name, category or keywords.
+pub fn Tool.matches(tool: Tool, query: str) -> bool {
+    let info = tool.info()
+    let text = std.text.lower("${info.name} ${info.category.label()} ${info.keywords}")
+    for word in std.text.lower(query).split(" ") {
+        if !text.contains(word) { return false }
+    }
+    true
+}
+
+/// The tools that match `query`, in sidebar order.
+pub fn search(query: str) -> Vec<Tool> {
+    let out: Vec<Tool> = []
+    for category in CATEGORIES {
+        for tool in TOOLS {
+            if tool.info().category == category && tool.matches(query) { out.push(tool) }
+        }
+    }
+    out
+}

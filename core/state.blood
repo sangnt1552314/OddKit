@@ -1,0 +1,64 @@
+/// Application state and messages.
+namespace oddkit.core
+
+pub const VERSION: str = "0.1.0"
+
+pub struct State {
+    pub selected: Tool = .Json
+    pub query: str = ""
+    pub tools: ToolStates
+    pub clipboard: oddkit.shared.Clipboard
+    pub settings: oddkit.shared.Settings = oddkit.shared.Settings {}
+    pub system_dark: bool = true
+    /// Height to keep clear for the window's own buttons. 0 where the system draws a separate title
+    /// bar, and in full screen.
+    pub titlebar: f32 = 0.0
+    /// Set by each message and cleared by the main loop.
+    pub updated: bool = false
+}
+
+pub enum Msg {
+    Select(Tool)
+    Search(str)
+    /// Opens the first tool the search found.
+    OpenFirst
+    FocusSearch(ui.Id)
+    NextTheme
+    WindowChanged { focused: bool }
+    Tool(ToolMsg)
+}
+
+pub fn State.new(settings: oddkit.shared.Settings, system_dark: bool) -> State {
+    State { tools: ToolStates.new(), clipboard: oddkit.shared.Clipboard.new(), settings, system_dark }
+}
+
+pub fn State.theme(s: State) -> oddkit.shared.Theme {
+    oddkit.shared.Theme.of(match s.settings.theme {
+        .Auto => s.system_dark
+        .Light => false
+        .Dark => true
+    })
+}
+
+/// Everything a message changes in memory. What needs the host is in `oddkit.core.run`.
+pub fn State.update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Select(tool) => s.selected = tool
+        .Search(query) => s.query = move query
+        .OpenFirst => {
+            let found = search(s.query)
+            if !found.is_empty() {
+                s.selected = found[0]
+                s.query = ""
+            }
+        }
+        .FocusSearch(id) => cmds.focus(id)
+        .NextTheme => s.settings.theme = s.settings.theme.next()
+        .WindowChanged { .. } => {}
+        .Tool(m) => {
+            let sub: ui.Cmds<ToolMsg> = ui.Cmds.new()
+            s.tools.update(move m, mut sub, mut s.clipboard)
+            oddkit.shared.forward(move sub, mut cmds, { move m => Msg.Tool(move m) })
+        }
+    }
+}

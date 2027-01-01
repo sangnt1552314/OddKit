@@ -1,0 +1,60 @@
+namespace oddkit.tools.json_formatter
+
+priv fn error_of(src: str) -> JsonError {
+    try {
+        let _ = format(src, .Two)?
+        JsonError { line: 0, column: 0, reason: "accepted" }
+    } catch { e => e }
+}
+
+test "json: formats nested values with each indent" {
+    let src = "{\"name\":\"OddKit\",\"tags\":[1,2]}"
+    assert format(src, .Two)? == "{\n  \"name\": \"OddKit\",\n  \"tags\": [\n    1,\n    2\n  ]\n}"
+    assert format(src, .Four)? == "{\n    \"name\": \"OddKit\",\n    \"tags\": [\n        1,\n        2\n    ]\n}"
+    assert format(src, .Tab)? == "{\n\t\"name\": \"OddKit\",\n\t\"tags\": [\n\t\t1,\n\t\t2\n\t]\n}"
+}
+
+test "json: tab indent leaves spaces inside strings alone" {
+    assert format("{\"a\":\"  x  y\"}", .Tab)? == "{\n\t\"a\": \"  x  y\"\n}"
+}
+
+test "json: minify removes whitespace only outside strings" {
+    assert minify(" { \"a b\" : [ 1 , \"c \\\" d\" ] ,\n\t\"e\\\\\" : null } ")? == "{\"a b\":[1,\"c \\\" d\"],\"e\\\\\":null}"
+}
+
+test "json: keeps number spellings, escapes, order and repeated keys" {
+    let src = "{\"z\":1.50e+10,\"a\":12345678901234567890123,\"a\":\"\\u00e9é\"}"
+    assert minify(format(src, .Two)?)? == src
+}
+
+test "json: accepts scalars and empty containers" {
+    assert format(" true ", .Two)? == "true"
+    assert format("{}", .Two)? == "{}"
+    assert format("[ ]", .Four)? == "[]"
+    assert minify("\"\"")? == "\"\""
+}
+
+test "json: errors point at the line and column" {
+    let e = error_of("{\n  \"a\": 1,\n  \"b\": oops\n}")
+    assert e.line == 3
+    assert e.column == 8
+    assert e.reason.contains("`o`")
+}
+
+test "json: error columns count characters, not bytes" {
+    let e = error_of("[\"éé\" x]")
+    assert e.line == 1
+    assert e.column == 7
+}
+
+test "json: truncated input says where it ends" {
+    assert error_of("{\"a\": ").reason.contains("the input ends here")
+    assert error_of("[1, 2").reason.contains("the input ends here")
+    assert error_of("").reason.contains("the input ends here")
+}
+
+test "json: rejects what JSON does not allow" {
+    for bad in ["{'a':1}", "[1,]", "{\"a\":1,}", "01", "{\"a\" 1}", "1 2", "NaN", "[1] // note", "\"a\nb\""] {
+        assert error_of(bad).line > 0
+    }
+}

@@ -1,0 +1,58 @@
+/// Tool search and navigation.
+namespace oddkit.shell
+
+priv const WIDTH: f32 = 212.0
+
+/// The search field's id, for moving focus to it.
+pub fn search_id() -> ui.Id { ui.key("root").child("main").child("sidebar").child("search") }
+
+priv fn sidebar(s: oddkit.core.State, mut v: ui.View<oddkit.core.Msg>, t: oddkit.shared.Theme) {
+    let style = v.style(ui.Style { bg: .Some(t.sidebar), pad: ui.Insets.xy(10.0, 12.0) })
+    v.col("sidebar", ui.Box { w: .Fixed(WIDTH), h: .Fill, gap: 10.0, style }) { mut v =>
+        let field = v.style(ui.Style {
+            font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+            pad: ui.Insets.xy(9.0, 5.0)
+            radius: oddkit.shared.RADIUS
+            bg: .Some(t.bg)
+            color: .Some(if s.query.is_empty() { t.muted } else { t.text })
+            border_w: 1.0
+            border: .Some(t.border)
+            focus_for: search_id()
+        })
+        v.field("search", "Search tools…", s.query, ui.FieldSpec { h: .Fixed(28.0), style: field }, { move q => oddkit.core.Msg.Search(move q) })
+        v.on_key(.Enter, ui.Mods {}, .OpenFirst)
+        v.on_key(.Escape, ui.Mods {}, .Search(""))
+        v.scroll("tools", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+            let found = oddkit.core.search(s.query)
+            if found.is_empty() {
+                v.text("none", "No matching tools", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(8.0, 6.0) }))
+            }
+            for i in 0..found.len() {
+                let info = found[i].info()
+                if i == 0 || found[i - 1].info().category != info.category {
+                    v.row(info.category.label(), ui.Box { pad: ui.Insets { left: 8.0, top: if i == 0 { 2.0 } else { 12.0 }, right: 8.0, bottom: 4.0 } }) { mut v =>
+                        oddkit.shared.caption(mut v, "label", info.category.label(), t)
+                    }
+                }
+                tool_row(mut v, found[i], found[i] == s.selected, t)
+            }
+        }
+    }
+}
+
+priv fn tool_row(mut v: ui.View<oddkit.core.Msg>, tool: oddkit.core.Tool, selected: bool, t: oddkit.shared.Theme) {
+    let info = tool.info()
+    let bg = if selected { t.tint(t.sidebar, 0.10) } else { t.sidebar }
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(13.0, if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+        color: .Some(t.text)
+        pad: ui.Insets.xy(8.0, 5.0)
+        radius: oddkit.shared.RADIUS
+        bg: .Some(bg)
+        hover_bg: .Some(if selected { bg } else { t.tint(t.sidebar, 0.05) })
+        pressed_bg: .Some(t.tint(t.sidebar, 0.14))
+        focus_for: v.scope_id().child(info.id)
+    })
+    v.button_box(info.id, info.name, .Fill, .Fixed(28.0), style, .Select(tool))
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}

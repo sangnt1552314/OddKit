@@ -1,0 +1,104 @@
+/// Text case conversion. Each line is converted on its own, so lists of names stay lists.
+namespace oddkit.tools.case_converter
+
+@derive(Copy, Eq, Show)
+pub enum Case { Lower, Upper, Camel, Pascal, Snake, Kebab, Constant, Title }
+
+pub const CASES: [Case; 8] = [.Lower, .Upper, .Camel, .Pascal, .Snake, .Kebab, .Constant, .Title]
+
+/// The name of the case, written in that case.
+pub fn Case.label(c: Case) -> str {
+    match c {
+        .Lower => "lowercase"
+        .Upper => "UPPERCASE"
+        .Camel => "camelCase"
+        .Pascal => "PascalCase"
+        .Snake => "snake_case"
+        .Kebab => "kebab-case"
+        .Constant => "CONSTANT_CASE"
+        .Title => "Title Case"
+    }
+}
+
+/// `lowercase` and `UPPERCASE` only change letters. The other cases split each line into words
+/// and join them again; `Title Case` also keeps punctuation.
+pub fn convert(src: str, to: Case) -> str {
+    if to is .Lower { return std.text.lower(src) }
+    if to is .Upper { return std.text.upper(src) }
+    let out = ""
+    let first = true
+    for line in src.split("\n") {
+        if !first { out.push("\n") }
+        first = false
+        push_line(mut out, line, to)
+    }
+    out
+}
+
+priv fn push_line(mut out: str, line: str, to: Case) {
+    let sep = match to {
+        .Snake | .Constant => "_"
+        .Kebab => "-"
+        .Title => " "
+        .Lower | .Upper | .Camel | .Pascal => ""
+    }
+    let n: u64 = 0
+    for word in words(line, to is .Title) {
+        if n > 0 { out.push(sep) }
+        match to {
+            .Lower | .Snake | .Kebab => out.push(std.text.lower(word))
+            .Upper | .Constant => out.push(std.text.upper(word))
+            .Camel => if n == 0 { out.push(std.text.lower(word)) } else { push_capitalized(mut out, word) }
+            .Pascal | .Title => push_capitalized(mut out, word)
+        }
+        n += 1
+    }
+}
+
+priv fn push_capitalized(mut out: str, word: str) {
+    let done = false
+    for c in word.chars() {
+        if !done && std.text.is_alphanumeric(c) {
+            out.push_char(std.text.upper_char(c))
+            done = true
+        } else {
+            out.push_char(std.text.lower_char(c))
+        }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Kind { Upper, Lower, Digit, Apostrophe, Other, Gap }
+
+priv fn kind_of(c: std.text.Char) -> Kind {
+    let code: u32 = c
+    if code == '_' || code == '-' || std.text.is_whitespace(c) { return .Gap }
+    if code == '\'' || code == 0x2019 { return .Apostrophe }
+    if code >= '0' && code <= '9' { return .Digit }
+    // Combining marks belong to the letter before them.
+    if !std.text.is_alphanumeric(c) && !(code >= 0x300 && code <= 0x36f) { return .Other }
+    if std.text.lower_char(c) != c { .Upper } else { .Lower }
+}
+
+/// Splits at whitespace, `_`, `-`, punctuation and case changes: `HTTPServer_v2Name` is `HTTP`,
+/// `Server`, `v2`, `Name`. Apostrophes never split a word. With `keep_punctuation` they and other
+/// punctuation stay in the words; without it they are dropped.
+pub fn words(line: str, keep_punctuation: bool) -> Vec<str> {
+    let chars: Vec<std.text.Char> = []
+    for c in line.chars() { chars.push(c) }
+    let out: Vec<str> = []
+    let word = ""
+    let prev: Kind = .Gap
+    for i in 0..chars.len() {
+        let c = chars[i]
+        let kind = kind_of(c)
+        let gap = kind is .Gap || (kind is .Other && !keep_punctuation)
+        let hump = kind is .Upper && (prev is .Lower | .Digit
+            || (prev is .Upper && i + 1 < chars.len() && kind_of(chars[i + 1]) is .Lower))
+        if (gap || hump) && !word.is_empty() { out.push(std.mem.take(mut word)) }
+        if !gap && (keep_punctuation || !(kind is .Apostrophe)) { word.push_char(c) }
+        prev = kind
+    }
+    if !word.is_empty() { out.push(move word) }
+    out
+}

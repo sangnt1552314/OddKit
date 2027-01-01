@@ -1,0 +1,210 @@
+/// Drives the real view and update functions without a window.
+namespace oddkit.core
+
+priv struct Harness { scene: ui.Scene<Msg>, shell: ui.FakeShell, state: State, caret: CaretFollower }
+
+priv fn apply(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    s.update(move msg, mut cmds)
+    move cmds
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) { oddkit.shell.draw(s, mut v) }
+
+priv fn Harness.new() -> Harness {
+    let h = Harness {
+        scene: ui.Scene.open_in<Msg>(oddkit.shared.MAIN_WINDOW, 256, 980.0, 700.0)
+        shell: ui.FakeShell {}
+        state: State.new(oddkit.shared.Settings {}, true)
+        caret: CaretFollower.new()
+    }
+    h.step()
+    h
+}
+
+priv fn Harness.step(mut h: Harness) {
+    let _ = h.scene.step_with(h.state, mut h.shell, ui.OutlineText {}, draw)
+}
+
+priv fn Harness.send(mut h: Harness, input: ui.Input) {
+    h.scene.input_with(mut h.state, input, draw, apply)
+    h.step()
+    if h.caret.follow(mut h.scene) { h.step() }
+}
+
+priv fn Harness.click(mut h: Harness, id: ui.Id) { h.send(.Activate { id }) }
+
+/// Puts the pointer down and up in the middle of `id`.
+priv fn Harness.press(mut h: Harness, id: ui.Id) needs { std.test.Asserts } {
+    let assert .Some(r) = h.scene.rect_of(id)
+    h.send(.Down { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
+    h.send(.Up { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
+}
+
+priv fn Harness.type_text(mut h: Harness, text: str) { h.send(.Commit { text: text.clone() }) }
+
+priv fn tool_id(scope: str) -> ui.Id {
+    ui.key("root").child("main").child("workspace").child("tool").child(scope)
+}
+priv fn bench_id(scope: str) -> ui.Id { tool_id(scope).child("io").child("bench") }
+priv fn editor_id(scope: str, panel: str) -> ui.Id { bench_id(scope).child(panel).child("scroll").child("text") }
+priv fn row_id(id: str) -> ui.Id { ui.key("root").child("main").child("sidebar").child("tools").child(id) }
+
+test "app: typing JSON formats it, and the buttons change the result" {
+    let h = Harness.new()
+    h.press(bench_id("json").child("input"))
+    assert h.scene.focused() == editor_id("json", "input")
+    h.type_text("{\"a\":[1]}")
+    assert h.state.tools.json.bench.output.text() == "{\n  \"a\": [\n    1\n  ]\n}"
+    assert h.state.tools.json.bench.status is .Ok { .. }
+    h.click(tool_id("json").child("actions").child("minify"))
+    assert h.state.tools.json.bench.output.text() == "{\"a\":[1]}"
+    h.click(tool_id("json").child("actions").child("four"))
+    assert h.state.tools.json.bench.output.text() == "{\n    \"a\": [\n        1\n    ]\n}"
+}
+
+test "app: invalid JSON shows an error and no output" {
+    let h = Harness.new()
+    h.send(.Focus { id: editor_id("json", "input") })
+    h.type_text("{\"a\":")
+    assert h.state.tools.json.bench.status is .Failed { .. }
+    assert h.state.tools.json.bench.output.is_empty()
+}
+
+test "app: copy queues the exact output, and its label expires" {
+    let h = Harness.new()
+    h.send(.Focus { id: editor_id("json", "input") })
+    h.type_text("[1]")
+    h.click(bench_id("json").child("output_head").child("copy"))
+    assert h.state.clipboard.take() == .Some("[\n  1\n]")
+    assert h.state.clipboard.take() is .None
+    assert h.state.tools.json.bench.copied
+    h.send(.Tick { now_ns: 10_000_000_000 })
+    assert !h.state.tools.json.bench.copied
+}
+
+test "app: clear empties both panels and can be undone" {
+    let h = Harness.new()
+    h.send(.Focus { id: editor_id("json", "input") })
+    h.type_text("[1]")
+    h.click(bench_id("json").child("input_head").child("clear"))
+    assert h.state.tools.json.bench.input.is_empty() && h.state.tools.json.bench.output.is_empty()
+    h.send(.Focus { id: editor_id("json", "input") })
+    h.send(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+    assert h.state.tools.json.bench.input.text() == "[1]"
+    assert h.state.tools.json.bench.output.text() == "[\n  1\n]"
+}
+
+test "app: the output can be selected but not edited" {
+    let h = Harness.new()
+    h.send(.Focus { id: editor_id("json", "input") })
+    h.type_text("[1]")
+    h.send(.Focus { id: editor_id("json", "output") })
+    h.type_text("x")
+    h.send(.Key { key: .Backspace })
+    assert h.state.tools.json.bench.output.text() == "[\n  1\n]"
+}
+
+test "app: every tool keeps its state while another is open" {
+    let h = Harness.new()
+    h.send(.Focus { id: editor_id("json", "input") })
+    h.type_text("[1]")
+    h.click(row_id("base64"))
+    assert h.state.selected is .Base64
+    h.send(.Focus { id: editor_id("base64", "input") })
+    h.type_text("héllo")
+    assert h.state.tools.base64.bench.output.text() == "aMOpbGxv"
+    h.click(row_id("case_converter"))
+    h.send(.Focus { id: editor_id("case", "input") })
+    h.type_text("odd kit")
+    assert h.state.tools.case.bench.output.text() == "oddKit"
+    h.click(row_id("json_formatter"))
+    assert h.state.tools.json.bench.input.text() == "[1]"
+    assert h.state.tools.base64.bench.input.text() == "héllo"
+    assert h.scene.rect_of(editor_id("json", "input")) is .Some(_)
+}
+
+test "app: search filters the sidebar, and Enter opens the first match" {
+    let h = Harness.new()
+    h.send(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } })
+    assert h.scene.focused() == oddkit.shell.search_id()
+    h.type_text("snake")
+    assert h.state.query == "snake"
+    assert h.scene.rect_of(row_id("json_formatter")) is .None
+    assert h.scene.rect_of(row_id("case_converter")) is .Some(_)
+    h.send(.Key { key: .Enter })
+    assert h.state.selected is .Case
+    assert h.state.query == ""
+}
+
+test "app: the theme button cycles through the choices" {
+    let h = Harness.new()
+    let button = ui.key("root").child("status").child("theme")
+    assert h.state.theme().dark
+    h.click(button)
+    assert h.state.settings.theme is .Light && !h.state.theme().dark
+    h.click(button)
+    assert h.state.settings.theme is .Dark
+    h.click(button)
+    assert h.state.settings.theme is .Auto
+}
+
+test "app: the panel scrolls to keep the caret in view, both ways" {
+    let h = Harness.new()
+    let id = editor_id("json", "input")
+    let view = bench_id("json").child("input").child("scroll")
+    h.send(.Focus { id })
+    for _ in 0..60 { h.send(.Key { key: .Enter }) }
+    let assert .Some(text) = h.scene.rect_of(id)
+    let assert .Some(panel) = h.scene.rect_of(view)
+    assert h.scene.scroll_of(view) > 0.0
+    assert std.f32.abs(text.y + text.h - (panel.y + panel.h)) <= 1.0
+    for _ in 0..60 { h.send(.Key { key: .Up }) }
+    assert h.scene.scroll_of(view) == 0.0
+}
+
+test "app: the wheel scrolls a panel without the caret pulling it back" {
+    let h = Harness.new()
+    let view = bench_id("json").child("input").child("scroll")
+    h.send(.Focus { id: editor_id("json", "input") })
+    for _ in 0..60 { h.send(.Key { key: .Enter }) }
+    let end = h.scene.scroll_of(view)
+    let assert .Some(panel) = h.scene.rect_of(view)
+    h.send(.Wheel { x: panel.x + 20.0, y: panel.y + 20.0, dy: -200.0, precise: true })
+    assert h.scene.scroll_of(view) < end - 100.0
+}
+
+test "app: content stays below the window buttons" {
+    let h = Harness.new()
+    h.state.titlebar = 32.0
+    h.scene.invalidate()
+    h.send(.Focus { id: oddkit.shell.search_id() })
+    let assert .Some(field) = h.scene.rect_of(oddkit.shell.search_id())
+    assert field.y >= 32.0
+}
+
+test "registry: ids are unique, and every tool is listed once" {
+    for i in 0..TOOLS.len() {
+        for j in 0..i { assert TOOLS[i].info().id != TOOLS[j].info().id }
+    }
+    assert search("").len() == TOOLS.len()
+}
+
+test "registry: search matches names, categories and keywords in any case" {
+    assert search("JSON") == [Tool.Json]
+    assert search("encoding") == [Tool.Base64]
+    assert search("camel") == [Tool.Case]
+    assert search("nothing like this").is_empty()
+}
+
+test "settings: save and load round-trip, and missing or bad files give the defaults" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        for name in ["HOME", "APPDATA", "XDG_CONFIG_HOME"] { std.sys.Env.TestControl.set(name, "/home") }
+        assert oddkit.shared.Settings.load() == oddkit.shared.Settings {}
+        let s = oddkit.shared.Settings { theme: .Light }
+        assert s.save()
+        assert oddkit.shared.Settings.load() == s
+        let .Some(path) = oddkit.shared.settings_path() else { assert false; return }
+        std.sys.write_text(path, "{not json")?
+        assert oddkit.shared.Settings.load() == oddkit.shared.Settings {}
+    }
+}

@@ -1,0 +1,8 @@
+/// Passing a nested update's commands on to its parent.
+namespace oddkit.shared
+
+/// Moves every command of `child` into `cmds` in order, wrapping the messages they carry.
+/// `ui.Cmds.scope` does the same for updates that change no captured state.
+pub fn forward<Msg: std.Storable, Child: std.Storable>(move child: ui.Cmds<Child>, mut cmds: ui.Cmds<Msg>, wrap: |move Child| -> Msg) {
+    child.drain({ move effect => cmds.push(effect.map(wrap)) })
+}

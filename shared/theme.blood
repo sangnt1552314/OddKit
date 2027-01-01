@@ -1,0 +1,81 @@
+/// Colors and type shared by the shell and every tool.
+namespace oddkit.shared
+
+/// The user's theme setting. `Auto` follows macOS.
+@derive(Copy, Eq, Show, std.Json)
+pub enum ThemeChoice { Auto, Light, Dark }
+
+pub fn ThemeChoice.label(c: ThemeChoice) -> str {
+    match c {
+        .Auto => "Auto"
+        .Light => "Light"
+        .Dark => "Dark"
+    }
+}
+
+pub fn ThemeChoice.next(c: ThemeChoice) -> ThemeChoice {
+    match c {
+        .Auto => .Light
+        .Light => .Dark
+        .Dark => .Auto
+    }
+}
+
+/// Every color the app draws with.
+pub struct Theme {
+    pub dark: bool
+    pub bg: ui.Color
+    pub sidebar: ui.Color
+    pub panel: ui.Color
+    pub border: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub accent: ui.Color
+    pub on_accent: ui.Color
+    pub ok: ui.Color
+    pub danger: ui.Color
+}
+
+pub fn Theme.of(dark: bool) -> Theme { if dark { Theme.dark() } else { Theme.light() } }
+
+pub fn Theme.dark() -> Theme {
+    Theme {
+        dark: true
+        bg: ui.Color.from_rgb(0x1e1e20, 1.0)
+        sidebar: ui.Color.from_rgb(0x28282b, 1.0)
+        panel: ui.Color.from_rgb(0x161618, 1.0)
+        border: ui.Color.from_rgb(0x3a3a3e, 1.0)
+        text: ui.Color.from_rgb(0xececee, 1.0)
+        muted: ui.Color.from_rgb(0xa0a0a8, 1.0)
+        accent: ui.Color.from_rgb(0x2f6fde, 1.0)
+        on_accent: ui.Color.from_rgb(0xffffff, 1.0)
+        ok: ui.Color.from_rgb(0x7ccd8e, 1.0)
+        danger: ui.Color.from_rgb(0xfb9890, 1.0)
+    }
+}
+
+pub fn Theme.light() -> Theme {
+    Theme {
+        dark: false
+        bg: ui.Color.from_rgb(0xffffff, 1.0)
+        sidebar: ui.Color.from_rgb(0xf3f3f5, 1.0)
+        panel: ui.Color.from_rgb(0xfafafb, 1.0)
+        border: ui.Color.from_rgb(0xdcdce0, 1.0)
+        text: ui.Color.from_rgb(0x1c1c1f, 1.0)
+        muted: ui.Color.from_rgb(0x62626b, 1.0)
+        accent: ui.Color.from_rgb(0x2563d6, 1.0)
+        on_accent: ui.Color.from_rgb(0xffffff, 1.0)
+        ok: ui.Color.from_rgb(0x206b38, 1.0)
+        danger: ui.Color.from_rgb(0xa8322c, 1.0)
+    }
+}
+
+/// `t.text` over `base` at `alpha`: the one way hover, press and selection fills are made.
+pub fn Theme.tint(t: Theme, base: ui.Color, alpha: f32) -> ui.Color {
+    ui.Color.over_srgb(base, t.text, alpha)
+}
+
+/// The same theme for `ui.kit` controls and window chrome.
+pub fn Theme.native(t: Theme) -> ui.tokens.Theme {
+    if t.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+}

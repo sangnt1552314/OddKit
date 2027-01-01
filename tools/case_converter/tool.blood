@@ -1,0 +1,42 @@
+/// Case Converter: state and updates.
+namespace oddkit.tools.case_converter
+
+pub const INFO: oddkit.core.ToolInfo = oddkit.core.ToolInfo {
+    id: "case_converter"
+    name: "Case Converter"
+    description: "Convert text between naming styles, line by line."
+    category: .Text
+    keywords: "camel pascal snake kebab constant title upper lower"
+}
+
+pub struct State {
+    pub bench: oddkit.shared.Workbench
+    pub case: Case = .Camel
+}
+
+pub enum Msg {
+    Bench(oddkit.shared.BenchMsg)
+    SetCase(Case)
+}
+
+pub fn State.new() -> State { State { bench: oddkit.shared.Workbench.new(INFO.id) } }
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, mut clip: oddkit.shared.Clipboard) {
+    match move msg {
+        .Bench(m) => {
+            let sub: ui.Cmds<oddkit.shared.BenchMsg> = ui.Cmds.new()
+            if s.bench.update(move m, mut sub, mut clip) { run(mut s) }
+            oddkit.shared.forward(move sub, mut cmds, { move m => Msg.Bench(move m) })
+        }
+        .SetCase(case) => { s.case = case; run(mut s) }
+    }
+}
+
+priv fn run(mut s: State) {
+    let src = s.bench.input.text()
+    if src.trim().is_empty() {
+        s.bench.show_nothing()
+        return
+    }
+    s.bench.show(convert(src, s.case), "Converted to ${s.case.label()}")
+}

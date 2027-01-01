@@ -1,0 +1,75 @@
+/// Window lifecycle and the main loop.
+namespace oddkit.core
+
+/// Opens the window and runs until it closes. Returns the exit code: 0, or 2 if no window opened.
+pub fn run() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let state = State.new(oddkit.shared.Settings.load(), oddkit.shared.system_is_dark())
+    let runner = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer runner.close()
+    let caret = CaretFollower.new()
+    // Return from the first turn at once, to measure the title bar of the window it opens.
+    runner.wake_now()
+    while runner.next(
+        mut state,
+        { s, mut sh => declare_window(s, mut sh) },
+        { _w, s, mut v => oddkit.shell.draw(s, mut v) },
+        { mut s, move msg, mut cmds =>
+            if msg is .WindowChanged { focused: true } && s.settings.theme is .Auto {
+                s.system_dark = oddkit.shared.system_is_dark()
+            }
+            s.updated = true
+            let before = s.settings
+            s.update(move msg, mut cmds)
+            if s.settings != before { let _ = s.settings.save() }
+        },
+    ) {
+        if runner.has_open_error(ui.app.MAIN) { return 2 }
+        if state.clipboard.take() is .Some(text) {
+            let _ = ui.engine.host_clipboard_write(runner.window_handle(ui.app.MAIN), text)
+        }
+        if state.updated {
+            // A turn lays out, then waits for input. Lay out this update without waiting, so the
+            // next pass through here sees where the caret went.
+            state.updated = false
+            runner.wake_now()
+        }
+        sync_titlebar(mut runner, mut state)
+        follow_caret(mut runner, mut caret)
+    }
+    0
+}
+
+pub fn declare_window(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window_with(ui.app.MAIN, "OddKit", ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.Size { w: 980.0, h: 700.0 }
+            min: .Some(ui.Size { w: 720.0, h: 480.0 })
+        }
+        theme: s.theme().native()
+    })
+    sh.on_change({ w => Msg.WindowChanged { focused: w.focused } })
+}
+
+/// Redraws if the title bar's height changed, as it does when entering or leaving full screen.
+priv fn sync_titlebar(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut state: State) needs { ui.WindowHost } {
+    let .Some(slot) = runner.find_slot(ui.app.MAIN) else { return }
+    if runner.take_slot(slot) is .Some(window) {
+        let top = window.sh.titlebar_insets().top
+        runner.restore_slot(slot, move window)
+        if top != state.titlebar {
+            state.titlebar = top
+            runner.invalidate(ui.app.MAIN)
+            runner.wake_now()
+        }
+    }
+}
+
+priv fn follow_caret(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut caret: CaretFollower) {
+    let .Some(slot) = runner.find_slot(ui.app.MAIN) else { return }
+    if runner.take_slot(slot) is .Some(window) {
+        let scrolled = caret.follow(mut window.session.scene)
+        if scrolled { window.session.dirty = true }
+        runner.restore_slot(slot, move window)
+        if scrolled { runner.wake_now() }
+    }
+}

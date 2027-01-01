@@ -1,0 +1,43 @@
+namespace oddkit.tools.base64
+
+priv fn error_of(src: str) -> Option<Base64Error> {
+    try {
+        let _ = decode(src)?
+        Option<Base64Error>.None
+    } catch { e => .Some(e) }
+}
+
+test "base64: encodes the RFC 4648 vectors" {
+    assert encode("") == ""
+    assert encode("f") == "Zg=="
+    assert encode("fo") == "Zm8="
+    assert encode("foo") == "Zm9v"
+    assert encode("foobar") == "Zm9vYmFy"
+}
+
+test "base64: round-trips Unicode text" {
+    for text in ["héllo", "日本語", "🦴 odd", "line one\nline two\t", ""] {
+        assert decode(encode(text))? == text
+    }
+}
+
+test "base64: decoding ignores line breaks and spaces" {
+    assert decode("Zm9v\nYmFy\r\n")? == "foobar"
+    assert decode("  Zg = = ")? == "f"
+}
+
+test "base64: reports the bad character in the original input" {
+    assert error_of("Zm9v\nYm*y") == .Some(Base64Error.BadCharacter { position: 8 })
+    assert error_of("Zm-v") == .Some(Base64Error.BadCharacter { position: 3 })
+    assert error_of("Zm9é") is .Some(_)
+}
+
+test "base64: reports incomplete input" {
+    assert error_of("Zg") == .Some(Base64Error.BadLength)
+    assert error_of("Zm9vY") == .Some(Base64Error.BadLength)
+}
+
+test "base64: rejects bytes that are not UTF-8" {
+    assert error_of("/w==") == .Some(Base64Error.NotText)
+    assert error_of("gICA") == .Some(Base64Error.NotText)
+}

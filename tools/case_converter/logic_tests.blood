@@ -1,0 +1,62 @@
+namespace oddkit.tools.case_converter
+
+test "case: converts a phrase to every case" {
+    let src = "hello odd world"
+    assert convert(src, .Lower) == "hello odd world"
+    assert convert(src, .Upper) == "HELLO ODD WORLD"
+    assert convert(src, .Camel) == "helloOddWorld"
+    assert convert(src, .Pascal) == "HelloOddWorld"
+    assert convert(src, .Snake) == "hello_odd_world"
+    assert convert(src, .Kebab) == "hello-odd-world"
+    assert convert(src, .Constant) == "HELLO_ODD_WORLD"
+    assert convert(src, .Title) == "Hello Odd World"
+}
+
+test "case: every identifier style converts to every other" {
+    for src in ["helloOddWorld", "HelloOddWorld", "hello_odd_world", "hello-odd-world", "HELLO_ODD_WORLD", "Hello Odd World"] {
+        assert convert(src, .Snake) == "hello_odd_world"
+        assert convert(src, .Camel) == "helloOddWorld"
+        assert convert(src, .Title) == "Hello Odd World"
+    }
+}
+
+test "case: splits acronyms and keeps digits with their word" {
+    assert convert("HTTPServer", .Snake) == "http_server"
+    assert convert("parseJSON", .Kebab) == "parse-json"
+    assert convert("utf8String", .Snake) == "utf8_string"
+    assert convert("version 2 beta", .Camel) == "version2Beta"
+}
+
+test "case: collapses repeated and outer separators" {
+    assert convert("  --hello__odd  world-- ", .Snake) == "hello_odd_world"
+    assert convert("a.b/c, d!", .Kebab) == "a-b-c-d"
+}
+
+test "case: empty and separator-only input gives empty output" {
+    for c in CASES {
+        assert convert("", c) == ""
+    }
+    assert convert(" _-_ ", .Camel) == ""
+    assert convert("...", .Pascal) == ""
+}
+
+test "case: converts each line on its own" {
+    assert convert("first name\n\nlastName", .Snake) == "first_name\n\nlast_name"
+    assert convert("first name\r\nlast name\r\n", .Camel) == "firstName\nlastName\n"
+}
+
+test "case: lowercase and UPPERCASE change only letters" {
+    assert convert("  Odd_Kit - v2!\n", .Upper) == "  ODD_KIT - V2!\n"
+    assert convert("  Odd_Kit - V2!\n", .Lower) == "  odd_kit - v2!\n"
+}
+
+test "case: apostrophes do not split words, and titles keep punctuation" {
+    assert convert("don't stop", .Snake) == "dont_stop"
+    assert convert("don't stop, (really)!", .Title) == "Don't Stop, (Really)!"
+}
+
+test "case: handles letters outside ASCII" {
+    assert convert("élan vital", .Pascal) == "ÉlanVital"
+    assert convert("ПриветМир", .Snake) == "привет_мир"
+    assert convert("日本語 text", .Kebab) == "日本語-text"
+}

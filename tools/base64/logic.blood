@@ -1,0 +1,67 @@
+/// Base64 for UTF-8 text, using the standard alphabet with padding (RFC 4648).
+namespace oddkit.tools.base64
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Encode, Decode }
+
+@derive(Copy, Eq, Show)
+pub enum Base64Error {
+    /// A character outside the alphabet, or padding in the wrong place. `position` starts at 1
+    /// and counts characters of the input, whitespace included.
+    BadCharacter { position: u64 }
+    /// The number of Base64 characters cannot be a whole encoding.
+    BadLength
+    /// Valid Base64, but the bytes are not UTF-8 text.
+    NotText
+}
+
+pub fn Base64Error.message(e: Base64Error) -> str {
+    match e {
+        .BadCharacter { position } => "Invalid Base64: unexpected character at position ${position}"
+        .BadLength => "Invalid Base64: the input is incomplete or its padding is missing"
+        .NotText => "The decoded data is not UTF-8 text"
+    }
+}
+
+pub fn convert(src: str, mode: Mode) -> str fails { Base64Error } {
+    match mode {
+        .Encode => encode(src)
+        .Decode => decode(src)?
+    }
+}
+
+pub fn encode(src: str) -> str {
+    std.enc.base64_str(src, .Standard)
+}
+
+/// Decodes `src`, ignoring ASCII whitespace so wrapped Base64 can be pasted as it is.
+pub fn decode(src: str) -> str fails { Base64Error } {
+    let packed = std.bytes.Bytes.with_capacity(src.len())
+    for i in 0..src.len() {
+        let b = src.byte(i)
+        if !std.text.is_ascii_space(b) { packed.push_byte(b) }
+    }
+    let bytes = try {
+        std.enc.base64_decode_vec(packed, .Standard)?
+    } catch {
+        e => {
+            if e.at >= packed.len() { fail .BadLength }
+            fail .BadCharacter { position: position_of(src, e.at) }
+        }
+    }
+    std.text.from_utf8(bytes) catch { std.Malformed { .. } => { fail .NotText } }
+}
+
+/// Maps the `nth` non-whitespace byte of `src` back to a one-based character position.
+priv fn position_of(src: str, nth: u64) -> u64 {
+    let seen: u64 = 0
+    let position: u64 = 0
+    for i in 0..src.len() {
+        if src.is_char_boundary(i) { position += 1 }
+        if !std.text.is_ascii_space(src.byte(i)) {
+            if seen == nth { return position }
+            seen += 1
+        }
+    }
+    position
+}

@@ -1,0 +1,20 @@
+/// Case Converter: view.
+namespace oddkit.tools.case_converter
+
+priv const PER_ROW: u64 = 4
+
+pub fn draw(s: State, mut v: ui.View<Msg>, t: oddkit.shared.Theme) {
+    v.col("actions", ui.Box { gap: 8.0 }) { mut v =>
+        for row in 0..CASES.len() / PER_ROW {
+            v.row_ix(row, ui.Box { gap: 8.0 }) { mut v =>
+                for i in row * PER_ROW..(row + 1) * PER_ROW {
+                    let case = CASES[i]
+                    oddkit.shared.choice(mut v, case.label(), case.label(), s.case == case, t, .SetCase(case))
+                }
+            }
+        }
+    }
+    v.scope("io", { move m: oddkit.shared.BenchMsg => Msg.Bench(move m) }) { mut v =>
+        s.bench.draw(mut v, "Paste or type text", t)
+    }
+}

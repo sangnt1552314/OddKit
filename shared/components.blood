@@ -1,0 +1,80 @@
+/// Small controls that tool views are built from.
+namespace oddkit.shared
+
+pub const RADIUS: f32 = 6.0
+
+@derive(Copy, Eq)
+pub enum ButtonLook {
+    Plain
+    /// The choice that is in effect.
+    Active
+    /// No fill until hovered.
+    Quiet
+}
+
+pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, look: ButtonLook, t: Theme, move msg: Msg) {
+    let (bg, fg, border) = match look {
+        .Plain => (t.tint(t.bg, 0.05), t.text, t.border)
+        .Active => (t.accent, t.on_accent, t.accent)
+        .Quiet => (t.bg, t.muted, t.bg)
+    }
+    let (hover, press) = if look is .Active {
+        (ui.Color.over_srgb(bg, t.on_accent, 0.08), ui.Color.over_srgb(bg, t.on_accent, 0.16))
+    } else {
+        (t.tint(bg, 0.06), t.tint(bg, 0.12))
+    }
+    let style = v.style(ui.Style {
+        font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center)
+        pad: ui.Insets.xy(11.0, 5.0)
+        radius: RADIUS
+        bg: .Some(bg)
+        hover_bg: .Some(hover)
+        pressed_bg: .Some(press)
+        color: .Some(fg)
+        border_w: 1.0
+        border: .Some(border)
+        focus_for: v.scope_id().child(key)
+    })
+    v.button_box(key, label, .Hug, .Fixed(28.0), style, move msg)
+}
+
+/// A button for one of several exclusive choices, filled when `selected`.
+pub fn choice<Msg>(mut v: ui.View<Msg>, key: str, label: str, selected: bool, t: Theme, move msg: Msg) {
+    button(mut v, key, label, if selected { .Active } else { .Plain }, t, move msg)
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+/// A small heading above a panel or a group.
+pub fn caption<Msg>(mut v: ui.View<Msg>, key: str, label: str, t: Theme) {
+    v.text(key, label, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(t.muted) }))
+}
+
+/// A bordered, scrolling text area. `hint` shows while it is empty. Clicking anywhere in the
+/// panel sends `focus` with the editor's id.
+pub fn text_panel<Msg>(
+    mut v: ui.View<Msg>, key: str, hint: str, p: TextPane, t: Theme,
+    focus: |ui.Id| -> Msg, send: |move ui.EditorChange| -> Msg,
+) {
+    let editor = v.scope_id().child(key).child("scroll").child("text")
+    let panel = v.style(ui.Style {
+        radius: 8.0
+        bg: .Some(t.panel)
+        border_w: 1.0
+        border: .Some(t.border)
+        clip_children: true
+        focus_for: editor
+    })
+    let text = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_MONO)
+        color: .Some(if p.is_empty() { t.muted } else { t.text })
+        caret_ink: .Some(t.text)
+        bg: .Some(ui.Color.clear())
+        pad: ui.Insets.xy(12.0, 10.0)
+    })
+    v.col(key, ui.Box { h: .Fill, style: panel }) { mut v =>
+        v.on_click(focus(editor))
+        v.scroll("scroll", ui.Box.fill()) { mut v =>
+            v.editor("text", hint, p.doc, p.owner, ui.EditorSpec { style: text }) { move c => send(move c) }
+        }
+    }
+}

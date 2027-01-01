@@ -1,0 +1,61 @@
+/// Preferences kept between launches. Tool inputs are never saved.
+namespace oddkit.shared
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Settings { pub theme: ThemeChoice = .Auto }
+
+priv const MACOS: u8 = 1
+priv const FILE: str = "settings.json"
+
+/// Loads the settings, or the defaults when there is no readable settings file.
+pub fn Settings.load() -> Settings needs { std.sys.Fs, std.sys.Env } {
+    let .Some(path) = settings_path() else { return Settings {} }
+    try {
+        std.json.decode<Settings>(std.sys.Fs.read_text(path)?)?
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => Settings {}
+    }
+}
+
+/// Saves the settings. Returns whether it worked; the app carries on either way.
+pub fn Settings.save(s: Settings) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let .Some(dir) = settings_dir() else { return false }
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text(std.path.join(dir, FILE), std.json.encode(s))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// Where the settings file is, or `.None` if the environment names no home folder.
+pub fn settings_path() -> Option<str> needs { std.sys.Env } {
+    let dir = settings_dir()?
+    .Some(std.path.join(dir, FILE))
+}
+
+priv fn settings_dir() -> Option<str> needs { std.sys.Env } {
+    if std.os.target_os() == MACOS {
+        let home = std.sys.Env.var("HOME")?
+        return .Some(std.path.join(home, "Library/Application Support/OddKit"))
+    }
+    if std.sys.Env.var("APPDATA") is .Some(dir) { return .Some(std.path.join(dir, "OddKit")) }
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(dir) { return .Some(std.path.join(dir, "oddkit")) }
+    let home = std.sys.Env.var("HOME")?
+    .Some(std.path.join(home, ".config/oddkit"))
+}
+
+/// Whether macOS is in dark mode. Blood's `ui` does not report the system appearance, so this
+/// reads the same preference through `defaults`, which fails when the key is unset (light mode).
+/// Other systems get the dark theme.
+pub fn system_is_dark() -> bool needs { std.sys.Process } {
+    if std.os.target_os() != MACOS { return true }
+    let cmd = std.sys.argv_command(["/usr/bin/defaults", "read", "-g", "AppleInterfaceStyle"])
+    try {
+        let out = std.sys.Process.run(cmd)?
+        out.stdout.trim() == "Dark"
+    } catch {
+        std.sys.IoError { .. } | std.sys.Nonzero { .. } => false
+    }
+}

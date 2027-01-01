@@ -1,0 +1,47 @@
+/// Keeps the caret of a focused text panel in view.
+///
+/// `View.editor` scrolls to its caret only when it has a fixed height, and then it ignores the
+/// scroll wheel. OddKit's editors are as tall as their text inside a `View.scroll`, so the wheel
+/// works, and this moves that scroll view when the caret leaves it.
+namespace oddkit.core
+
+priv const MARGIN: f32 = 10.0
+
+@derive(Copy, Eq)
+priv struct Caret { editor: ui.Id, x: f32, y: f32 }
+
+@derive(Copy)
+pub struct CaretFollower { priv last: Option<Caret> = .None }
+
+pub fn CaretFollower.new() -> CaretFollower { CaretFollower {} }
+
+/// Scrolls just enough to show the caret if it moved since the last call, so scrolling away from
+/// a resting caret is left alone. Returns whether it scrolled. Call it after a frame is laid out.
+pub fn CaretFollower.follow<M>(mut f: CaretFollower, mut scene: ui.Scene<M>) -> bool {
+    let cursor = scene.slab.shown.ime_cursor
+    let id = scene.focused()
+    if cursor.active == 0 { f.last = .None; return false }
+    let .Some(editor) = scene.rect_of(id) else { return false }
+    let .Some(view_id) = scroll_parent(scene, id) else { return false }
+    let .Some(view) = scene.rect_of(view_id) else { return false }
+    let now = Caret { editor: id, x: cursor.x - editor.x, y: cursor.y - editor.y }
+    if f.last == .Some(now) { return false }
+    f.last = .Some(now)
+
+    let offset = scene.scroll_of(view_id)
+    let top = now.y - MARGIN
+    let bottom = now.y + cursor.h + MARGIN
+    let want = if top < offset { top } else if bottom > offset + view.h { bottom - view.h } else { return false }
+    let most = std.num.max<f32>(editor.h - view.h, 0.0)
+    let y = std.num.clamp<f32>(want, 0.0, most)
+    if y == offset { return false }
+    scene.set_host_scroll(view_id, y, .Settled, scene.now_ns)
+}
+
+priv fn scroll_parent<M>(scene: ui.Scene<M>, id: ui.Id) -> Option<ui.Id> {
+    let node = scene.slab.v.decl.find(id)?
+    if node == 0 { return .None }
+    let parent = scene.slab.v.decl.parent[node.to_u64()].to_u64()
+    if parent >= scene.slab.v.decl.len() || !(scene.slab.v.decl.kind[parent] is .Scroll) { return .None }
+    .Some(scene.slab.v.decl.id[parent])
+}

@@ -1,0 +1,12 @@
+/// Clipboard writes that tools ask for. Tools stay free of host access: they queue text here, and
+/// the app's main loop, which holds the window, writes it.
+namespace oddkit.shared
+
+pub struct Clipboard { priv pending: Option<str> = .None }
+
+pub fn Clipboard.new() -> Clipboard { Clipboard {} }
+
+pub fn Clipboard.put(mut c: Clipboard, move text: str) { c.pending = .Some(move text) }
+
+/// The queued text, if any, leaving nothing queued.
+pub fn Clipboard.take(mut c: Clipboard) -> Option<str> { std.mem.take(mut c.pending) }

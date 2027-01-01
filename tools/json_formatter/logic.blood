@@ -1,0 +1,132 @@
+/// JSON formatting, minifying and validation. Pure text in, text out.
+namespace oddkit.tools.json_formatter
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Format, Minify }
+
+@derive(Copy, Eq, Show)
+pub enum Indent { Two, Four, Tab }
+
+/// Where and why `src` stopped being valid JSON. `line` and `column` start at 1, and `column`
+/// counts characters rather than bytes.
+@derive(Eq, Show)
+pub struct JsonError {
+    pub line: u64
+    pub column: u64
+    pub reason: str
+}
+
+pub fn JsonError.message(e: JsonError) -> str {
+    "Line ${e.line}, column ${e.column}: ${e.reason}"
+}
+
+/// Formats or minifies `src`. Number spellings, string escapes, key order and repeated keys are
+/// kept as written.
+pub fn convert(src: str, mode: Mode, indent: Indent) -> str fails { JsonError } {
+    match mode {
+        .Format => format(src, indent)?
+        .Minify => minify(src)?
+    }
+}
+
+pub fn format(src: str, indent: Indent) -> str fails { JsonError } {
+    let width: u64 = match indent {
+        .Two => 2
+        .Four => 4
+        .Tab => 1
+    }
+    let out = pretty(src, width)?
+    if indent is .Tab { tabs_for_leading_spaces(out) } else { move out }
+}
+
+pub fn minify(src: str) -> str fails { JsonError } {
+    let _ = pretty(src, 0)?
+    strip_whitespace(src)
+}
+
+priv fn pretty(src: str, indent: u64) -> str fails { JsonError } {
+    try {
+        std.json.format_pretty_with(src, std.json.PrettyOptions { indent })?
+    } catch {
+        e => { fail explain(src, e) }
+    }
+}
+
+priv fn explain(src: str, e: std.json.Bad) -> JsonError {
+    let at = src.floor_char_boundary(e.at)
+    let line: u64 = 1
+    let column: u64 = 1
+    for c in src[0..at].chars() {
+        let code: u32 = c
+        if code == '\n' {
+            line += 1
+            column = 1
+        } else {
+            column += 1
+        }
+    }
+    let reason = if at >= src.len() {
+        "expected ${e.expected}, but the input ends here"
+    } else {
+        "expected ${e.expected}, found ${found_text(src, at)}"
+    }
+    JsonError { line, column, reason: move reason }
+}
+
+/// The character at `at`, quoted for an error message.
+priv fn found_text(src: str, at: u64) -> str {
+    let d = src.decode_char(at)
+    let code: u32 = d.c
+    if code == '\n' || code == '\r' { return "a line break" }
+    if code == '\t' { return "a tab" }
+    if code < 32 { return "a control character" }
+    "`${src[at..at + d.len]}`"
+}
+
+/// Drops whitespace outside strings. `src` must already be valid JSON.
+priv fn strip_whitespace(src: str) -> str {
+    let out = std.text.Builder.new()
+    let in_string = false
+    let escaped = false
+    let start: u64 = 0
+    for i in 0..src.len() {
+        let b = src.byte(i)
+        if in_string {
+            if escaped {
+                escaped = false
+            } else if b == '\\' {
+                escaped = true
+            } else if b == '"' {
+                in_string = false
+            }
+        } else if b == '"' {
+            in_string = true
+        } else if std.text.is_ascii_space(b) {
+            out.push_str(src[start..i])
+            start = i + 1
+        }
+    }
+    out.push_str(src[start..src.len()])
+    out.finish()
+}
+
+/// Strings cannot hold a raw line break, so spaces that start a line are always indentation.
+priv fn tabs_for_leading_spaces(src: str) -> str {
+    let out = std.text.Builder.new()
+    let leading = true
+    let start: u64 = 0
+    for i in 0..src.len() {
+        let b = src.byte(i)
+        if b == '\n' {
+            leading = true
+        } else if leading && b == ' ' {
+            out.push_str(src[start..i])
+            out.push_byte('\t')
+            start = i + 1
+        } else {
+            leading = false
+        }
+    }
+    out.push_str(src[start..src.len()])
+    out.finish()
+}

@@ -1,0 +1,64 @@
+/// A multi-line text area's document: text, selection and undo history.
+namespace oddkit.shared
+
+/// The id `ui.app.Runner` gives the first window it opens. OddKit has one window, and a pane only
+/// shows in the window it was mounted in.
+pub const MAIN_WINDOW: u64 = 1
+
+priv const HISTORY: ui.doc.HistoryLimit = ui.doc.HistoryLimit { edits: 500, bytes: 4_194_304 }
+
+pub struct TextPane {
+    priv key: str
+    priv serial: u64
+    priv doc: ui.SharedDocument
+    priv owner: ui.authority.Owner
+}
+
+/// `key` must be unique in the app.
+pub fn TextPane.new(key: str) -> TextPane { open_pane(key, 0, "") }
+
+priv fn open_pane(key: str, serial: u64, move text: str) -> TextPane {
+    let id = ui.key("pane").child(key).index(serial)
+    // Both only fail when the registry is full, and it has room for exactly this one pane.
+    let assert .Some(doc) = ui.SharedDocument.new(id, move text, HISTORY, 1)
+    let assert .Some(owner) = doc.mount(id.child("view"), MAIN_WINDOW)
+    TextPane { key: key.clone(), serial, doc: move doc, owner }
+}
+
+pub fn TextPane.text(p: TextPane) -> str { p.doc.text().to_owned() }
+
+pub fn TextPane.is_empty(p: TextPane) -> bool { p.doc.is_empty() }
+
+/// Replaces the whole text exactly as given and drops the undo history.
+pub fn TextPane.reset(mut p: TextPane, move text: str) {
+    p = open_pane(p.key, p.serial + 1, move text)
+}
+
+/// Deletes the text as an edit the user can undo.
+pub fn TextPane.clear(mut p: TextPane) {
+    p.edit(.Cut, "")
+}
+
+priv fn TextPane.edit(mut p: TextPane, operation: ui.FieldOperation, move text: str) {
+    let assert .Some(right) = p.doc.lifetimes.right(p.owner.key)
+    let _ = p.doc.apply_change(ui.EditorChange {
+        document: p.doc.owner
+        target: right.target
+        change: ui.FieldChange {
+            operation
+            selection: ui.doc.Selection { anchor: 0, caret: p.doc.len() }
+            text: move text
+            basis: .Some(p.doc.rev())
+        }
+    })
+}
+
+/// Applies an edit from the view. Returns whether the text changed.
+pub fn TextPane.apply(mut p: TextPane, change: ui.EditorChange) -> bool {
+    p.doc.apply_change(change) is .Some(_)
+}
+
+/// Applies only caret and selection moves, so the text can be selected and copied but not edited.
+pub fn TextPane.apply_selection(mut p: TextPane, change: ui.EditorChange) {
+    if change.change.operation is .Select { let _ = p.doc.apply_change(change) }
+}

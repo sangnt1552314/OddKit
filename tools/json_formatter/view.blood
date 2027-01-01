@@ -1,0 +1,18 @@
+/// JSON Formatter: view.
+namespace oddkit.tools.json_formatter
+
+pub fn draw(s: State, mut v: ui.View<Msg>, t: oddkit.shared.Theme) {
+    v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        oddkit.shared.choice(mut v, "format", "Format", s.mode is .Format, t, .SetMode(.Format))
+        oddkit.shared.choice(mut v, "minify", "Minify", s.mode is .Minify, t, .SetMode(.Minify))
+        v.space()
+        oddkit.shared.caption(mut v, "indent", "INDENT", t)
+        let format = s.mode is .Format
+        oddkit.shared.choice(mut v, "two", "2", format && s.indent is .Two, t, .SetIndent(.Two))
+        oddkit.shared.choice(mut v, "four", "4", format && s.indent is .Four, t, .SetIndent(.Four))
+        oddkit.shared.choice(mut v, "tab", "Tab", format && s.indent is .Tab, t, .SetIndent(.Tab))
+    }
+    v.scope("io", { move m: oddkit.shared.BenchMsg => Msg.Bench(move m) }) { mut v =>
+        s.bench.draw(mut v, "Paste or type JSON", t)
+    }
+}

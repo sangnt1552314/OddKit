@@ -1,0 +1,64 @@
+/// The window's layout: sidebar, workspace and status bar.
+namespace oddkit.shell
+
+pub fn draw(s: oddkit.core.State, mut v: ui.View<oddkit.core.Msg>) {
+    let t = s.theme()
+    v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg) }) }) { mut v =>
+        v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods { cmd: true }, .FocusSearch(search_id()))
+        if s.titlebar > 0.0 { title_bar(s.titlebar, mut v, t) }
+        v.row("main", ui.Box.fill()) { mut v =>
+            sidebar(s, mut v, t)
+            line(mut v, "edge", .Fixed(1.0), .Fill, t)
+            workspace(s, mut v, t)
+        }
+        line(mut v, "bottom", .Fill, .Fixed(1.0), t)
+        status_bar(s, mut v, t)
+    }
+}
+
+/// The system's window buttons sit on top of this strip.
+priv fn title_bar(height: f32, mut v: ui.View<oddkit.core.Msg>, t: oddkit.shared.Theme) {
+    v.row("titlebar", ui.Box { h: .Fixed(height), align: .Center, style: v.style(ui.Style { bg: .Some(t.sidebar) }) }) { mut v =>
+        v.text_box("title", "OddKit", .Fill, .Hug, v.style(ui.Style {
+            font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), color: .Some(t.text)
+        }))
+    }
+    line(mut v, "titlebar_edge", .Fill, .Fixed(1.0), t)
+}
+
+priv fn line(mut v: ui.View<oddkit.core.Msg>, key: str, w: ui.Sizing, h: ui.Sizing, t: oddkit.shared.Theme) {
+    v.rect(key, ui.Box { w, h, style: v.style(ui.Style { bg: .Some(t.border) }) })
+}
+
+priv fn workspace(s: oddkit.core.State, mut v: ui.View<oddkit.core.Msg>, t: oddkit.shared.Theme) {
+    let info = s.selected.info()
+    v.col("workspace", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets { left: 24.0, top: 20.0, right: 24.0, bottom: 12.0 } }) { mut v =>
+        v.col("header", ui.Box { gap: 3.0 }) { mut v =>
+            v.text("name", info.name, v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(t.text) }))
+            v.describe_heading()
+            v.text("description", info.description, v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) }))
+        }
+        v.scope("tool", { move m: oddkit.core.ToolMsg => oddkit.core.Msg.Tool(move m) }) { mut v =>
+            s.selected.draw(s.tools, mut v, t)
+        }
+    }
+}
+
+priv fn status_bar(s: oddkit.core.State, mut v: ui.View<oddkit.core.Msg>, t: oddkit.shared.Theme) {
+    let style = v.style(ui.Style { bg: .Some(t.sidebar), pad: ui.Insets.xy(14.0, 0.0) })
+    v.row("status", ui.Box { h: .Fixed(28.0), align: .Center, gap: 14.0, style }) { mut v =>
+        let small = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+        v.text("offline", "Offline · Local processing", small)
+        v.space()
+        v.button_box("theme", "Theme: ${s.settings.theme.label()}", .Hug, .Fixed(20.0), v.style(ui.Style {
+            font: ui.Font.aligned(11.5, ui.FACE_REGULAR, .Center)
+            color: .Some(t.muted)
+            pad: ui.Insets.xy(6.0, 2.0)
+            radius: 4.0
+            bg: .Some(t.sidebar)
+            hover_bg: .Some(t.tint(t.sidebar, 0.08))
+            pressed_bg: .Some(t.tint(t.sidebar, 0.14))
+        }), .NextTheme)
+        v.text("version", "v${oddkit.core.VERSION}", small)
+    }
+}

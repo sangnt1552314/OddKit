@@ -1,0 +1,47 @@
+/// Base64 Converter: state and updates.
+namespace oddkit.tools.base64
+
+pub const INFO: oddkit.core.ToolInfo = oddkit.core.ToolInfo {
+    id: "base64"
+    name: "Base64"
+    description: "Encode text as Base64, or decode it back."
+    category: .Encoding
+    keywords: "encode decode b64 converter"
+}
+
+pub struct State {
+    pub bench: oddkit.shared.Workbench
+    pub mode: Mode = .Encode
+}
+
+pub enum Msg {
+    Bench(oddkit.shared.BenchMsg)
+    SetMode(Mode)
+}
+
+pub fn State.new() -> State { State { bench: oddkit.shared.Workbench.new(INFO.id) } }
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, mut clip: oddkit.shared.Clipboard) {
+    match move msg {
+        .Bench(m) => {
+            let sub: ui.Cmds<oddkit.shared.BenchMsg> = ui.Cmds.new()
+            if s.bench.update(move m, mut sub, mut clip) { run(mut s) }
+            oddkit.shared.forward(move sub, mut cmds, { move m => Msg.Bench(move m) })
+        }
+        .SetMode(mode) => { s.mode = mode; run(mut s) }
+    }
+}
+
+priv fn run(mut s: State) {
+    let src = s.bench.input.text()
+    if src.is_empty() {
+        s.bench.show_nothing()
+        return
+    }
+    try {
+        let out = convert(src, s.mode)?
+        s.bench.show(move out, if s.mode is .Encode { "Encoded" } else { "Decoded" })
+    } catch {
+        e => s.bench.show_error(e.message())
+    }
+}
