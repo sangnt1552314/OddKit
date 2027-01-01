@@ -1,0 +1,86 @@
+/// Regex Tester: pattern, sample text, and the list of matches.
+namespace oddkit.tools.regex_tester
+
+/// Matches drawn at most, and characters drawn of one match or group.
+priv const MAX_SHOWN: u64 = 200
+priv const MAX_CHARS: u64 = 300
+
+pub fn draw(s: State, mut v: ui.View<Msg>, t: oddkit.shared.Theme) {
+    let f = s.flags
+    v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        oddkit.shared.caption(mut v, "flags", "OPTIONS", t)
+        oddkit.shared.toggle(mut v, "i", "Ignore case", f.ignore_case, t, .SetFlags(Flags { ignore_case: !f.ignore_case, ..f }))
+        oddkit.shared.toggle(mut v, "m", "Multiline", f.multiline, t, .SetFlags(Flags { multiline: !f.multiline, ..f }))
+        oddkit.shared.toggle(mut v, "s", "Dot matches line breaks", f.dot_all, t, .SetFlags(Flags { dot_all: !f.dot_all, ..f }))
+    }
+    v.col("io", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+        v.row("pattern_head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+            oddkit.shared.caption(mut v, "label", "PATTERN", t)
+            v.space()
+            if !s.pattern.is_empty() { oddkit.shared.button(mut v, "clear", "Clear", .Quiet, t, .ClearPattern) }
+        }
+        oddkit.shared.line_field(mut v, "pattern", "(?<user>\\w+)@(\\w+)\\.com", s.pattern, t, { move text => Msg.Pattern(move text) })
+        oddkit.shared.status_line(mut v, s.status, t)
+        v.row("sample_head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+            oddkit.shared.caption(mut v, "label", "SAMPLE TEXT", t)
+            v.space()
+            if !s.sample.is_empty() { oddkit.shared.button(mut v, "clear", "Clear", .Quiet, t, .ClearSample) }
+        }
+        oddkit.shared.text_panel(mut v, "sample", "Paste or type text to search", s.sample, t, { id => Msg.Focus(id) }, { move c => Msg.Sample(move c) })
+        v.row("matches_head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+            oddkit.shared.caption(mut v, "label", "MATCHES", t)
+            v.space()
+            if !s.matches.is_empty() { oddkit.shared.button(mut v, "copy", s.copier.label("matches"), .Quiet, t, .Copy) }
+        }
+        v.col("matches", ui.Box { h: .Fill, style: v.style(ui.Style {
+            radius: 8.0, bg: .Some(t.panel), border_w: 1.0, border: .Some(t.border), clip_children: true
+        }) }) { mut v =>
+            v.scroll("list", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
+                if s.matches.is_empty() {
+                    v.text("none", "Matches appear here", v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.muted) }))
+                }
+                for i in 0..std.num.min<u64>(s.matches.len(), MAX_SHOWN) {
+                    v.col_ix(i, ui.Box { gap: 2.0 }) { mut v => one_match(s.matches[i], i + 1, mut v, t) }
+                }
+                if s.matches.len() > MAX_SHOWN {
+                    v.text("more", "${s.matches.len() - MAX_SHOWN} more not shown. Copy includes them", v.style(ui.Style {
+                        font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.muted)
+                    }))
+                }
+            }
+        }
+    }
+}
+
+priv fn one_match(m: Match, number: u64, mut v: ui.View<Msg>, t: oddkit.shared.Theme) {
+    let small = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(t.muted) })
+    let text = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MONO), color: .Some(t.text) })
+    v.row("match", ui.Box { gap: 10.0 }) { mut v =>
+        v.text_box("label", "${number}", .Fixed(72.0), .Hug, small)
+        v.text_box("text", shown(m.text), .Fill, .Hug, text)
+        v.text("place", "line ${m.line}, ${m.start}–${m.end}", small)
+    }
+    for i in 0..m.groups.len() {
+        v.row_ix(i, ui.Box { gap: 10.0 }) { mut v =>
+            v.text_box("label", "  ${m.groups[i].name}", .Fixed(72.0), .Hug, small)
+            match m.groups[i].text {
+                .Some(found) => v.text_box("text", shown(found), .Fill, .Hug, text)
+                .None => v.text_box("text", "not matched", .Fill, .Hug, small)
+            }
+        }
+    }
+}
+
+/// Cut short if it is very long, with line breaks and an empty match made visible.
+priv fn shown(text: str) -> str {
+    if text.is_empty() { return "(empty)" }
+    let out = ""
+    let n: u64 = 0
+    for c in text.chars() {
+        if n == MAX_CHARS { out.push("…"); break }
+        let code: u32 = c
+        if code == '\n' { out.push("⏎") } else if code == '\t' { out.push("⇥") } else { out.push_char(c) }
+        n += 1
+    }
+    out
+}

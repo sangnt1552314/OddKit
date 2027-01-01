@@ -1,0 +1,78 @@
+/// Regex Tester: state and updates.
+namespace oddkit.tools.regex_tester
+
+pub const INFO: oddkit.core.ToolInfo = oddkit.core.ToolInfo {
+    id: "regex_tester"
+    name: "Regex Tester"
+    description: "Try a regular expression on sample text."
+    category: .Text
+    keywords: "regexp regular expression pattern match capture group"
+}
+
+pub struct State {
+    pub pattern: str = ""
+    pub flags: Flags = Flags {}
+    pub sample: oddkit.shared.TextPane
+    pub matches: Vec<Match>
+    pub status: oddkit.shared.Status = .Empty
+    pub copier: oddkit.shared.Copier
+}
+
+pub enum Msg {
+    Pattern(str)
+    SetFlags(Flags)
+    Sample(ui.EditorChange)
+    Focus(ui.Id)
+    ClearPattern
+    ClearSample
+    /// Copies every match, one per line.
+    Copy
+    CopyExpired(u64)
+}
+
+pub fn State.new() -> State {
+    State { sample: oddkit.shared.TextPane.new(INFO.id), matches: [], copier: oddkit.shared.Copier.new() }
+}
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, mut clip: oddkit.shared.Clipboard) needs { std.sys.Clock } {
+    match move msg {
+        .Pattern(text) => { s.pattern = move text; test_pattern(mut s) }
+        .SetFlags(flags) => { s.flags = flags; test_pattern(mut s) }
+        .Sample(change) => if s.sample.apply(change) { test_pattern(mut s) }
+        .Focus(id) => cmds.focus(id)
+        .ClearPattern => { s.pattern = ""; test_pattern(mut s) }
+        .ClearSample => { s.sample.clear(); test_pattern(mut s) }
+        .Copy => if !s.matches.is_empty() {
+            let text = ""
+            for i in 0..s.matches.len() {
+                if i > 0 { text.push("\n") }
+                text.push(s.matches[i].text)
+            }
+            s.copier.put("matches", move text, mut clip, mut cmds, { n => Msg.CopyExpired(n) })
+        }
+        .CopyExpired(n) => s.copier.expire(n)
+    }
+}
+
+priv fn test_pattern(mut s: State) needs { std.sys.Clock } {
+    s.matches = []
+    s.status = .Empty
+    if s.pattern.is_empty() { return }
+    try {
+        let out = run(s.pattern, s.flags, s.sample.text())?
+        s.status = .Ok { text: summary(out) }
+        s.matches = move out.matches
+    } catch {
+        e => s.status = .Failed { text: e.message() }
+    }
+}
+
+pub fn summary(out: Outcome) -> str {
+    let n = out.matches.len()
+    let count = if n == 0 { "No matches" } else if n == 1 { "1 match" } else { "${n} matches" }
+    match out.stopped {
+        .Finished => move count
+        .AtLimit => "${count} found. The search stops there, and there may be more"
+        .OutOfTime => "${count} found. The search took too long and was stopped"
+    }
+}

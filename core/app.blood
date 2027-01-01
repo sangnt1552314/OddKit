@@ -2,7 +2,9 @@
 namespace oddkit.core
 
 /// Opens the window and runs until it closes. Returns the exit code: 0, or 2 if no window opened.
-pub fn run() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process } {
+pub fn run() -> u8 needs {
+    ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random
+} {
     let state = State.new(oddkit.shared.Settings.load(), oddkit.shared.system_is_dark())
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()

@@ -1,0 +1,45 @@
+namespace oddkit.tools.url_encoder
+
+priv fn error_of(src: str) -> Option<UrlError> {
+    try {
+        let _ = decode(src, .Component)?
+        Option<UrlError>.None
+    } catch { e => .Some(e) }
+}
+
+test "url: component encoding keeps only unreserved characters" {
+    assert encode("a b&c=d/e?f", .Component) == "a%20b%26c%3Dd%2Fe%3Ff"
+    assert encode("AZaz09-._~", .Component) == "AZaz09-._~"
+    assert encode("!*'()", .Component) == "%21%2A%27%28%29"
+    assert encode("", .Component) == ""
+}
+
+test "url: form encoding writes a space as a plus" {
+    assert encode("a b+c", .Form) == "a+b%2Bc"
+    assert decode("a+b%2Bc", .Form)? == "a b+c"
+    assert decode("a+b%2Bc", .Component)? == "a+b+c"
+}
+
+test "url: round-trips Unicode, line breaks and special characters" {
+    for text in ["héllo", "日本語", "🦴 odd", "100% & more", "line one\nline two\t", "a=1&b=2#c", ""] {
+        for style in [Style.Component, Style.Form] {
+            assert decode(encode(text, style), style)? == text
+        }
+    }
+}
+
+test "url: decoding accepts either case and leaves other text alone" {
+    assert decode("caf%c3%A9 https://x.y/?q", .Component)? == "café https://x.y/?q"
+}
+
+test "url: reports where a malformed escape starts" {
+    assert error_of("100%") == .Some(UrlError.BadEscape { position: 4 })
+    assert error_of("%4") == .Some(UrlError.BadEscape { position: 1 })
+    assert error_of("ok%20then%zz") == .Some(UrlError.BadEscape { position: 10 })
+    assert error_of("é%4g") == .Some(UrlError.BadEscape { position: 2 })
+}
+
+test "url: rejects bytes that are not UTF-8" {
+    assert error_of("%ff") == .Some(UrlError.NotText)
+    assert error_of("%C3") == .Some(UrlError.NotText)
+}

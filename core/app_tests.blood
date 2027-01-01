@@ -3,11 +3,6 @@ namespace oddkit.core
 
 priv struct Harness { scene: ui.Scene<Msg>, shell: ui.FakeShell, state: State, caret: CaretFollower }
 
-priv fn apply(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    s.update(move msg, mut cmds)
-    move cmds
-}
-
 priv fn draw(s: State, mut v: ui.View<Msg>) { oddkit.shell.draw(s, mut v) }
 
 priv fn Harness.new() -> Harness {
@@ -26,7 +21,12 @@ priv fn Harness.step(mut h: Harness) {
 }
 
 priv fn Harness.send(mut h: Harness, input: ui.Input) {
-    h.scene.input_with(mut h.state, input, draw, apply)
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+        h.scene.input_with(mut h.state, input, draw, { mut s, move msg, move cmds =>
+            s.update(move msg, mut cmds)
+            move cmds
+        })
+    }
     h.step()
     if h.caret.follow(mut h.scene) { h.step() }
 }
@@ -45,6 +45,7 @@ priv fn Harness.type_text(mut h: Harness, text: str) { h.send(.Commit { text: te
 priv fn tool_id(scope: str) -> ui.Id {
     ui.key("root").child("main").child("workspace").child("tool").child(scope)
 }
+priv fn field(scope: str, key: str) -> ui.Id { tool_id(scope).child("io").child(key) }
 priv fn bench_id(scope: str) -> ui.Id { tool_id(scope).child("io").child("bench") }
 priv fn editor_id(scope: str, panel: str) -> ui.Id { bench_id(scope).child(panel).child("scroll").child("text") }
 priv fn row_id(id: str) -> ui.Id { ui.key("root").child("main").child("sidebar").child("tools").child(id) }
@@ -123,6 +124,92 @@ test "app: every tool keeps its state while another is open" {
     assert h.scene.rect_of(editor_id("json", "input")) is .Some(_)
 }
 
+test "app: every new tool works from typing to result, and keeps it while the others are open" {
+    let h = Harness.new()
+    h.click(row_id("timestamp"))
+    h.send(.Focus { id: field("timestamp", "input") })
+    h.type_text("86400")
+    h.click(row_id("url_encoder"))
+    h.send(.Focus { id: editor_id("url", "input") })
+    h.type_text("a b")
+    h.click(row_id("uuid_generator"))
+    h.click(tool_id("uuid").child("run").child("generate"))
+    h.click(row_id("number_converter"))
+    h.send(.Focus { id: field("number", "input") })
+    h.type_text("0xff")
+    h.click(row_id("jwt_decoder"))
+    h.send(.Focus { id: field("jwt", "token").child("input").child("scroll").child("text") })
+    h.type_text("e30.eyJleHAiOjF9.x")
+    h.click(row_id("text_diff"))
+    for (side, text) in [("left", "a"), ("right", "b")] {
+        h.send(.Focus { id: field("diff", "inputs").child(side).child("input").child("scroll").child("text") })
+        h.type_text(text)
+    }
+    h.click(row_id("regex_tester"))
+    h.send(.Focus { id: field("regex", "pattern") })
+    h.type_text("o+")
+    h.send(.Focus { id: field("regex", "sample").child("scroll").child("text") })
+    h.type_text("foo boo")
+    h.click(row_id("json_formatter"))
+
+    let tools = h.state.tools
+    let .Some(moment) = tools.timestamp.result else { assert false; return }
+    assert moment.iso == "1970-01-02T00:00:00Z"
+    assert tools.url.bench.output.text() == "a%20b"
+    assert tools.uuid.output.text().len() == 36
+    assert tools.number.result == .Some(oddkit.tools.number_converter.Number { negative: false, magnitude: 255 })
+    assert tools.jwt.payload.text() == "{\n  \"exp\": 1\n}"
+    assert tools.diff.result is .Some(_)
+    assert tools.regex.matches.len() == 2
+}
+
+test "app: each copy button in the new tools queues the exact text and says so" {
+    let h = Harness.new()
+    h.click(row_id("number_converter"))
+    h.send(.Focus { id: tool_id("number").child("io").child("input") })
+    h.type_text("-10")
+    h.click(tool_id("number").child("io").child("values").child("Hexadecimal").child("row").child("copy"))
+    assert h.state.clipboard.take() == .Some("-0xa")
+    assert h.state.tools.number.copier.label("Hexadecimal") == "Copied"
+    assert h.state.tools.number.copier.label("Binary") == "Copy"
+    h.send(.Tick { now_ns: 10_000_000_000 })
+    assert h.state.tools.number.copier.label("Hexadecimal") == "Copy"
+
+    h.click(row_id("text_diff"))
+    h.send(.Focus { id: tool_id("diff").child("io").child("inputs").child("left").child("input").child("scroll").child("text") })
+    h.type_text("one")
+    h.click(tool_id("diff").child("io").child("inputs").child("left").child("head").child("copy"))
+    assert h.state.clipboard.take() == .Some("one")
+    h.click(tool_id("diff").child("io").child("inputs").child("left").child("head").child("clear"))
+    assert h.state.tools.diff.left.is_empty() && h.state.tools.diff.result is .None
+
+    h.click(row_id("regex_tester"))
+    h.send(.Focus { id: tool_id("regex").child("io").child("pattern") })
+    h.type_text("\\w+")
+    h.send(.Focus { id: tool_id("regex").child("io").child("sample").child("scroll").child("text") })
+    h.type_text("ann bob")
+    h.click(tool_id("regex").child("io").child("matches_head").child("copy"))
+    assert h.state.clipboard.take() == .Some("ann\nbob")
+}
+
+test "app: an open token turns expired on time, without any input" {
+    let h = Harness.new()
+    h.click(row_id("jwt_decoder"))
+    h.send(.Focus { id: tool_id("jwt").child("io").child("token").child("input").child("scroll").child("text") })
+    // The clock here stands at 0, and `exp` is 1.
+    h.type_text("e30.eyJleHAiOjF9.x")
+    let .Ok { text } = h.state.tools.jwt.status else { assert false; return }
+    assert text == "Decoded. Not expired"
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        h.scene.input_with(mut h.state, .Tick { now_ns: 1_000_000_000 }, draw, { mut s, move msg, move cmds =>
+            s.update(move msg, mut cmds)
+            move cmds
+        })
+    }
+    assert h.state.tools.jwt.status is .Failed { .. }
+}
+
 test "app: search filters the sidebar, and Enter opens the first match" {
     let h = Harness.new()
     h.send(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } })
@@ -191,8 +278,12 @@ test "registry: ids are unique, and every tool is listed once" {
 
 test "registry: search matches names, categories and keywords in any case" {
     assert search("JSON") == [Tool.Json]
-    assert search("encoding") == [Tool.Base64]
+    assert search("base64 encoding") == [Tool.Base64]
     assert search("camel") == [Tool.Case]
+    assert search("guid") == [Tool.Uuid]
+    assert search("generators") == [Tool.Uuid]
+    assert search("epoch") == [Tool.Timestamp]
+    assert search("token") == [Tool.Jwt]
     assert search("nothing like this").is_empty()
 }
 

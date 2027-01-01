@@ -1,0 +1,142 @@
+/// Runs a regular expression over sample text with Blood's `regex` package.
+///
+/// That engine never backtracks, so one search takes time in proportion to pattern size times text
+/// length, whatever the pattern. The limits here bound that product and the time for all matches.
+namespace oddkit.tools.regex_tester
+
+/// Pattern instructions times text bytes allowed.
+pub const MAX_WORK: u64 = 50_000_000
+/// Instructions one pattern may compile to, which stops nested repeats such as `(a{999}){999}`.
+pub const MAX_OPS: u64 = 20_000
+pub const MAX_PATTERN: u64 = 2_000
+/// Matches found before the search stops.
+pub const MAX_MATCHES: u64 = 1_000
+/// Time for all the matches of one run.
+priv const MAX_NS: u64 = 250_000_000
+
+@derive(Copy, Eq, Show)
+pub struct Flags {
+    pub ignore_case: bool = false
+    /// `^` and `$` match at every line.
+    pub multiline: bool = false
+    /// `.` also matches a line break.
+    pub dot_all: bool = false
+}
+
+@derive(Eq, Show)
+pub enum RegexError {
+    /// `position` starts at 1 and counts characters of the pattern.
+    Invalid { position: u64, reason: str }
+    LongPattern
+    TooMuchWork
+}
+
+pub fn RegexError.message(e: RegexError) -> str {
+    match e {
+        .Invalid { position, reason } => "Invalid pattern at position ${position}: ${reason}"
+        .LongPattern => "The pattern is longer than ${MAX_PATTERN} bytes"
+        .TooMuchWork => "This pattern is too complex for a text this long. Shorten either one"
+    }
+}
+
+/// `text` is `.None` for a group that took no part in the match.
+@derive(Eq, Show)
+pub struct Group { pub name: str, pub text: Option<str> }
+
+/// `start` and `end` count characters from 0, and `end` is not part of the match.
+@derive(Eq, Show)
+pub struct Match {
+    pub start: u64
+    pub end: u64
+    pub line: u64
+    pub text: str
+    pub groups: Vec<Group>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Stopped { Finished, AtLimit, OutOfTime }
+
+@derive(Eq, Show)
+pub struct Outcome { pub matches: Vec<Match>, pub stopped: Stopped }
+
+pub fn run(pattern: str, flags: Flags, text: str) -> Outcome needs { std.sys.Clock } fails { RegexError } {
+    if pattern.len() > MAX_PATTERN { fail .LongPattern }
+    let prefix = flags.prefix()
+    let options = regex.CompileOptions { budget: .Runtime, max_ops: .Some(MAX_OPS) }
+    let m = regex.Matcher.compile("${prefix}${pattern}", options) catch {
+        regex.Refused { from, why, .. } => {
+            fail .Invalid { position: position_of(pattern, from.saturating_sub(prefix.len())), reason: why }
+        }
+    }
+    if m.op_count().saturating_mul(text.len()) > MAX_WORK { fail .TooMuchWork }
+
+    let out = Outcome { matches: [], stopped: .Finished }
+    let names = m.capture_names()
+    let place = Place { at: 0, chars: 0, line: 1 }
+    let began = std.sys.Clock.now()
+    let from: u64 = 0
+    let last_end: Option<u64> = .None
+    while from <= text.len() {
+        if out.matches.len() == MAX_MATCHES { out.stopped = .AtLimit; break }
+        if std.sys.Clock.now().saturating_sub(began) > MAX_NS { out.stopped = .OutOfTime; break }
+        let .Some(found) = m.captures_at(text, from) else { break }
+        let .Some(span) = found.get(0) else { break }
+        // An empty match right where the last one ended is not a new match.
+        if !(span.lo == span.hi && last_end == .Some(span.lo)) {
+            out.matches.push(read_match(found, span, names, text, mut place))
+            last_end = .Some(span.hi)
+        }
+        from = if span.hi > span.lo { span.hi } else { next_char(text, span.hi) }
+    }
+    out
+}
+
+/// The flags as an inline group, or nothing when all are off.
+pub fn Flags.prefix(f: Flags) -> str {
+    let on = ""
+    if f.ignore_case { on.push("i") }
+    if f.multiline { on.push("m") }
+    if f.dot_all { on.push("s") }
+    if on.is_empty() { move on } else { "(?${on})" }
+}
+
+/// A byte offset with its character offset and line. It only moves forward, so finding the place
+/// of every match reads the text once.
+@derive(Copy)
+priv struct Place { at: u64, chars: u64, line: u64 }
+
+priv fn Place.move_to(mut p: Place, text: str, to: u64) {
+    for i in p.at..to {
+        if text.is_char_boundary(i) { p.chars += 1 }
+        if text.byte(i) == '\n' { p.line += 1 }
+    }
+    p.at = to
+}
+
+priv fn read_match(found: regex.Captures, span: regex.Span, names: [str], text: str, mut place: Place) -> Match {
+    let groups: Vec<Group> = []
+    for i in 1..found.len() {
+        let name = if i <= names.len() && !names[i - 1].is_empty() { names[i - 1].clone() } else { "${i}" }
+        groups.push(Group { name: move name, text: found.text(text, i) })
+    }
+    place.move_to(text, span.lo)
+    let start = place.chars
+    let line = place.line
+    place.move_to(text, span.hi)
+    Match { start, end: place.chars, line, text: text[span.lo..span.hi].clone(), groups: move groups }
+}
+
+priv fn next_char(text: str, at: u64) -> u64 {
+    let next = at + 1
+    while next < text.len() && !text.is_char_boundary(next) { next += 1 }
+    next
+}
+
+/// The one-based character position of byte `at`.
+priv fn position_of(text: str, at: u64) -> u64 {
+    let n: u64 = 1
+    for i in 1..std.num.min<u64>(at, text.len()) + 1 {
+        if text.is_char_boundary(i) { n += 1 }
+    }
+    n
+}

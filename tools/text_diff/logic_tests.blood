@@ -1,0 +1,86 @@
+namespace oddkit.tools.text_diff
+
+priv fn changed(a: str, b: str, o: Options) -> bool { compare(a, b, o).added > 0 }
+priv fn say(a: str, b: str) -> str { summary(a, b, compare(a, b, Options {})) }
+
+test "diff: lines do not count a final line break" {
+    assert lines("").is_empty()
+    assert lines("a\nb") == ["a", "b"]
+    assert lines("a\nb\n") == ["a", "b"]
+    assert lines("\n") == [""]
+    assert lines("a\n\n") == ["a", ""]
+}
+
+test "diff: pairs removed lines with the lines that replace them" {
+    let d = compare("a\nb\nc\nd", "a\nB\nc\nd\ne", Options {})
+    assert d.rows == [
+        Row.Same { left: 0, right: 0 }, Row.Changed { left: 1, right: 1 }, Row.Same { left: 2, right: 2 },
+        Row.Same { left: 3, right: 3 }, Row.Added { right: 4 },
+    ]
+    assert d.added == 2 && d.removed == 1 && d.same == 3
+}
+
+test "diff: uneven replacements keep every line" {
+    let fewer = compare("a\nb\nc", "x", Options {})
+    assert fewer.rows == [Row.Changed { left: 0, right: 0 }, Row.Removed { left: 1 }, Row.Removed { left: 2 }]
+    let more = compare("x", "a\nb\nc", Options {})
+    assert more.rows == [Row.Changed { left: 0, right: 0 }, Row.Added { right: 1 }, Row.Added { right: 2 }]
+}
+
+test "diff: one empty side is all added or all removed" {
+    assert compare("", "a\nb", Options {}).rows == [Row.Added { right: 0 }, Row.Added { right: 1 }]
+    assert compare("a", "", Options {}).rows == [Row.Removed { left: 0 }]
+    assert compare("", "", Options {}).rows.is_empty()
+}
+
+test "diff: ignoring whitespace and case, separately and together" {
+    let space = Options { ignore_whitespace: true }
+    let case = Options { ignore_case: true }
+    assert changed("a b", "  a\tb ", Options {}) && !changed("a b", "  a\tb ", space)
+    assert changed("Éa", "éA", Options {}) && !changed("Éa", "éA", case)
+    assert changed("A b", "ab", space) && changed("A b", "ab", case)
+    assert !changed("A b", "ab", Options { ignore_whitespace: true, ignore_case: true })
+    assert changed("a\r\nb", "a\nb", Options {}) && !changed("a\r\nb", "a\nb", space)
+}
+
+test "diff: long unchanged runs collapse around the changes" {
+    let a = ""
+    for i in 0..40 { a.push("line ${i}\n") }
+    let d = compare(a, a.replace("line 20\n", "new\n"), Options {})
+    assert d.same == 39
+    assert d.rows == [
+        Row.Gap { lines: 17 }, Row.Same { left: 17, right: 17 }, Row.Same { left: 18, right: 18 }, Row.Same { left: 19, right: 19 },
+        Row.Changed { left: 20, right: 20 },
+        Row.Same { left: 21, right: 21 }, Row.Same { left: 22, right: 22 }, Row.Same { left: 23, right: 23 }, Row.Gap { lines: 16 },
+    ]
+    // With no change at all there is nothing to collapse around.
+    assert compare(a, a, Options {}).rows.len() == 40
+}
+
+test "diff: every line appears exactly once on its side" {
+    let a = "one\ntwo\nthree\nfour\ntwo\nfive\n"
+    let b = "zero\ntwo\nfour\nfour\nfive\nsix"
+    let d = compare(a, b, Options {})
+    let left: u64 = 0
+    let right: u64 = 0
+    for r in d.rows {
+        match r {
+            .Same { left: l, right: r } | .Changed { left: l, right: r } => {
+                assert l == left && r == right
+                left += 1
+                right += 1
+            }
+            .Removed { left: l } => { assert l == left; left += 1 }
+            .Added { right: r } => { assert r == right; right += 1 }
+            .Gap { lines } => { left += lines; right += lines }
+        }
+    }
+    assert left == 6 && right == 6
+    assert d.same + d.removed == 6 && d.same + d.added == 6
+}
+
+test "diff: summaries" {
+    assert say("a", "a") == "The texts are identical"
+    assert say("a", "a\n").starts_with("No differences")
+    assert say("a\nb", "a\nc\nd") == "2 lines added, 1 line removed, 1 unchanged"
+}

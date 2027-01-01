@@ -1,0 +1,108 @@
+/// Unix Timestamp Converter: state and updates.
+namespace oddkit.tools.timestamp
+
+pub const INFO: oddkit.core.ToolInfo = oddkit.core.ToolInfo {
+    id: "timestamp"
+    name: "Unix Timestamp"
+    description: "Convert Unix timestamps to dates, and dates to timestamps."
+    category: .Encoding
+    keywords: "epoch time date clock seconds milliseconds utc iso 8601 now converter"
+}
+
+@derive(Copy, Eq, Show)
+pub enum Source { Timestamp, Date }
+
+@derive(Copy, Eq, Show)
+pub enum Field { Utc, Local, Iso, Seconds, Milliseconds }
+
+pub struct State {
+    pub input: str = ""
+    pub source: Source = .Timestamp
+    pub unit: Unit = .Seconds
+    pub zone: Zone = .Local
+    pub result: Option<Moment> = .None
+    pub status: oddkit.shared.Status = .Empty
+    pub copier: oddkit.shared.Copier
+}
+
+pub enum Msg {
+    Input(str)
+    SetSource(Source)
+    SetUnit(Unit)
+    SetZone(Zone)
+    Now
+    Clear
+    Copy(Field)
+    CopyExpired(u64)
+}
+
+pub fn State.new() -> State { State { copier: oddkit.shared.Copier.new() } }
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, mut clip: oddkit.shared.Clipboard) needs { std.sys.Clock } {
+    match move msg {
+        .Input(text) => { s.input = move text; run(mut s) }
+        .SetSource(source) => if source != s.source {
+            s.source = source
+            s.input = ""
+            run(mut s)
+        }
+        .SetUnit(unit) => { s.unit = unit; run(mut s) }
+        .SetZone(zone) => { s.zone = zone; run(mut s) }
+        .Now => {
+            let now = std.sys.Clock.wall()
+            try {
+                s.input = match s.source {
+                    .Timestamp => timestamp_text(now, s.unit)
+                    .Date => date_text(now, s.zone)?
+                }
+                run(mut s)
+            } catch {
+                e => {
+                    s.result = .None
+                    s.status = .Failed { text: e.message() }
+                }
+            }
+        }
+        .Clear => { s.input = ""; run(mut s) }
+        .Copy(field) => if s.result is .Some(m) {
+            s.copier.put(field.label(), m.text(field), mut clip, mut cmds, { n => Msg.CopyExpired(n) })
+        }
+        .CopyExpired(n) => s.copier.expire(n)
+    }
+}
+
+pub fn Field.label(f: Field) -> str {
+    match f {
+        .Utc => "UTC"
+        .Local => "Local"
+        .Iso => "ISO 8601"
+        .Seconds => "Seconds"
+        .Milliseconds => "Milliseconds"
+    }
+}
+
+pub fn Moment.text(m: Moment, field: Field) -> str {
+    match field {
+        .Utc => m.utc.clone()
+        .Local => m.local.clone() ?? "Unknown"
+        .Iso => m.iso.clone()
+        .Seconds => m.seconds.clone()
+        .Milliseconds => m.milliseconds.clone()
+    }
+}
+
+priv fn run(mut s: State) needs { std.sys.Clock } {
+    s.result = .None
+    s.status = .Empty
+    if s.input.trim().is_empty() { return }
+    try {
+        let t = match s.source {
+            .Timestamp => parse_timestamp(s.input, s.unit)?
+            .Date => parse_date(s.input, s.zone)?
+        }
+        s.result = .Some(describe(t))
+        s.status = .Ok { text: "Converted" }
+    } catch {
+        e => s.status = .Failed { text: e.message() }
+    }
+}

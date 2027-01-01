@@ -1,0 +1,120 @@
+/// JWT Decoder: state and updates. Tokens stay in memory only: nothing here saves or sends them.
+namespace oddkit.tools.jwt_decoder
+
+pub const INFO: oddkit.core.ToolInfo = oddkit.core.ToolInfo {
+    id: "jwt_decoder"
+    name: "JWT Decoder"
+    description: "Read a token's header, payload and dates. Signatures are not verified."
+    category: .Data
+    keywords: "token bearer claims exp iat nbf auth web"
+}
+
+/// The longest wait before looking at the clock again. Timers stand still while the computer
+/// sleeps, so one long wait could show an expired token as current.
+priv const MAX_WAIT_NS: i64 = 60_000_000_000
+
+pub struct State {
+    pub input: oddkit.shared.TextPane
+    pub header: oddkit.shared.TextPane
+    pub payload: oddkit.shared.TextPane
+    pub token: Option<Token> = .None
+    /// The date claims as text, in local time.
+    pub dates: Vec<DateLine>
+    pub status: oddkit.shared.Status = .Empty
+    pub copier: oddkit.shared.Copier
+    /// Goes up with each new token, so a timer for an older one does nothing.
+    priv serial: u64 = 0
+}
+
+pub struct DateLine { pub label: str, pub text: str }
+
+pub enum Msg {
+    Input(ui.EditorChange)
+    Output { part: Part, change: ui.EditorChange }
+    Focus(ui.Id)
+    Clear
+    Copy(Part)
+    CopyExpired(u64)
+    CheckTime(u64)
+}
+
+pub fn State.new() -> State {
+    State {
+        input: oddkit.shared.TextPane.new("${INFO.id}.input")
+        header: oddkit.shared.TextPane.new("${INFO.id}.header")
+        payload: oddkit.shared.TextPane.new("${INFO.id}.payload")
+        dates: []
+        copier: oddkit.shared.Copier.new()
+    }
+}
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, mut clip: oddkit.shared.Clipboard) needs { std.sys.Clock } {
+    match move msg {
+        .Input(change) => if s.input.apply(change) { run(mut s, mut cmds) }
+        .Output { part: .Header, change } => s.header.apply_selection(change)
+        .Output { part: .Payload, change } => s.payload.apply_selection(change)
+        .Focus(id) => cmds.focus(id)
+        .Clear => {
+            s.input.clear()
+            run(mut s, mut cmds)
+        }
+        .Copy(part) => {
+            let text = if part is .Header { s.header.text() } else { s.payload.text() }
+            if !text.is_empty() {
+                s.copier.put(part.label(), move text, mut clip, mut cmds, { n => Msg.CopyExpired(n) })
+            }
+        }
+        .CopyExpired(n) => s.copier.expire(n)
+        .CheckTime(serial) => if serial == s.serial { check_time(mut s, mut cmds) }
+    }
+}
+
+priv fn run(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Clock } {
+    s.serial += 1
+    s.token = .None
+    s.dates = []
+    s.status = .Empty
+    let src = s.input.text()
+    if !src.trim().is_empty() {
+        try {
+            let token = decode(src)?
+            s.dates = date_lines(token)
+            s.token = .Some(move token)
+        } catch {
+            e => s.status = .Failed { text: e.message() }
+        }
+    }
+    s.header.reset(if s.token is .Some(t) { t.header.clone() } else { "" })
+    s.payload.reset(if s.token is .Some(t) { t.payload.clone() } else { "" })
+    check_time(mut s, mut cmds)
+}
+
+/// Updates the status for the current time, and comes back when it may have changed.
+priv fn check_time(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    if s.token is .Some(t) {
+        s.status = match t.timing(now) {
+            .NoExpiry => .Ok { text: "Decoded. The token has no expiry date" }
+            .UnreadableExpiry => .Failed { text: "Decoded, but the expiry date cannot be read" }
+            .Current => .Ok { text: "Decoded. Not expired" }
+            .NotYet => .Failed { text: "Decoded. Not valid yet: its start date is in the future" }
+            .Expired => .Failed { text: "Decoded. This token has expired" }
+        }
+        if t.changes_in(now) is .Some(wait) {
+            cmds.after(std.time.Duration { ns: std.num.min<i64>(wait.ns, MAX_WAIT_NS) }, .CheckTime(s.serial))
+        }
+    }
+}
+
+priv fn date_lines(t: Token) -> Vec<DateLine> needs { std.sys.Clock } {
+    let out: Vec<DateLine> = []
+    for (label, time) in [("Issued (iat)", t.issued), ("Not before (nbf)", t.not_before), ("Expires (exp)", t.expires)] {
+        let text = match time {
+            .Absent => { continue }
+            .Unreadable => "Not a date this tool can read"
+            .At(at) => oddkit.shared.local_text(at) ?? oddkit.shared.utc_text(at)
+        }
+        out.push(DateLine { label: label.clone(), text: move text })
+    }
+    out
+}

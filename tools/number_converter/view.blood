@@ -1,0 +1,31 @@
+/// Number Base Converter: view.
+namespace oddkit.tools.number_converter
+
+pub fn draw(s: State, mut v: ui.View<Msg>, t: oddkit.shared.Theme) {
+    v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        oddkit.shared.caption(mut v, "from", "READ AS", t)
+        oddkit.shared.choice(mut v, "auto", "Auto", s.base is .None, t, .SetBase(.None))
+        for base in BASES {
+            oddkit.shared.choice(mut v, base.label(), base.label(), s.base == .Some(base), t, .SetBase(.Some(base)))
+        }
+    }
+    v.col("io", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+        v.row("input_head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+            oddkit.shared.caption(mut v, "label", "NUMBER", t)
+            v.space()
+            if !s.input.is_empty() { oddkit.shared.button(mut v, "clear", "Clear", .Quiet, t, .Clear) }
+        }
+        oddkit.shared.line_field(mut v, "input", "255, 0xff, 0o377 or 0b1111_1111", s.input, t, { move text => Msg.Input(move text) })
+        oddkit.shared.status_line(mut v, s.status, t)
+        if s.result is .Some(n) {
+            v.scroll("values", ui.Box.fill()) { mut v =>
+                for base in BASES {
+                    let label = base.label()
+                    oddkit.shared.value_row(mut v, oddkit.shared.ValueRow {
+                        label: label.clone(), value: format(n, base), copy: s.copier.label(label)
+                    }, t, .Copy(base))
+                }
+            }
+        }
+    }
+}

@@ -1,7 +1,7 @@
 /// Application state and messages.
 namespace oddkit.core
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
 
 pub struct State {
     pub selected: Tool = .Json
@@ -41,7 +41,7 @@ pub fn State.theme(s: State) -> oddkit.shared.Theme {
 }
 
 /// Everything a message changes in memory. What needs the host is in `oddkit.core.run`.
-pub fn State.update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+pub fn State.update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Clock, std.sys.Random } {
     match move msg {
         .Select(tool) => s.selected = tool
         .Search(query) => s.query = move query

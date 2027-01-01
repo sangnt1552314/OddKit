@@ -3,15 +3,16 @@
 namespace oddkit.core
 
 @derive(Copy, Eq, Show)
-pub enum Category { Data, Encoding, Text }
+pub enum Category { Data, Encoding, Generators, Text }
 
 /// Sidebar order.
-pub const CATEGORIES: [Category; 3] = [.Data, .Encoding, .Text]
+pub const CATEGORIES: [Category; 4] = [.Data, .Encoding, .Generators, .Text]
 
 pub fn Category.label(c: Category) -> str {
     match c {
         .Data => "DATA"
-        .Encoding => "ENCODING"
+        .Encoding => "ENCODING & CONVERSION"
+        .Generators => "GENERATORS"
         .Text => "TEXT"
     }
 }
@@ -26,21 +27,35 @@ pub struct ToolInfo {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Tool { Json, Base64, Case }
+pub enum Tool { Json, Base64, Case, Timestamp, Url, Uuid, Number, Jwt, Diff, Regex }
 
-pub const TOOLS: [Tool; 3] = [.Json, .Base64, .Case]
+pub const TOOLS: [Tool; 10] = [.Json, .Base64, .Case, .Timestamp, .Url, .Uuid, .Number, .Jwt, .Diff, .Regex]
 
 /// Every tool's state, kept for as long as the app runs.
 pub struct ToolStates {
     pub json: oddkit.tools.json_formatter.State
     pub base64: oddkit.tools.base64.State
     pub case: oddkit.tools.case_converter.State
+    pub timestamp: oddkit.tools.timestamp.State
+    pub url: oddkit.tools.url_encoder.State
+    pub uuid: oddkit.tools.uuid_generator.State
+    pub number: oddkit.tools.number_converter.State
+    pub jwt: oddkit.tools.jwt_decoder.State
+    pub diff: oddkit.tools.text_diff.State
+    pub regex: oddkit.tools.regex_tester.State
 }
 
 pub enum ToolMsg {
     Json(oddkit.tools.json_formatter.Msg)
     Base64(oddkit.tools.base64.Msg)
     Case(oddkit.tools.case_converter.Msg)
+    Timestamp(oddkit.tools.timestamp.Msg)
+    Url(oddkit.tools.url_encoder.Msg)
+    Uuid(oddkit.tools.uuid_generator.Msg)
+    Number(oddkit.tools.number_converter.Msg)
+    Jwt(oddkit.tools.jwt_decoder.Msg)
+    Diff(oddkit.tools.text_diff.Msg)
+    Regex(oddkit.tools.regex_tester.Msg)
 }
 
 pub fn ToolStates.new() -> ToolStates {
@@ -48,6 +63,13 @@ pub fn ToolStates.new() -> ToolStates {
         json: oddkit.tools.json_formatter.State.new()
         base64: oddkit.tools.base64.State.new()
         case: oddkit.tools.case_converter.State.new()
+        timestamp: oddkit.tools.timestamp.State.new()
+        url: oddkit.tools.url_encoder.State.new()
+        uuid: oddkit.tools.uuid_generator.State.new()
+        number: oddkit.tools.number_converter.State.new()
+        jwt: oddkit.tools.jwt_decoder.State.new()
+        diff: oddkit.tools.text_diff.State.new()
+        regex: oddkit.tools.regex_tester.State.new()
     }
 }
 
@@ -56,6 +78,13 @@ pub fn Tool.info(tool: Tool) -> ToolInfo {
         .Json => oddkit.tools.json_formatter.INFO
         .Base64 => oddkit.tools.base64.INFO
         .Case => oddkit.tools.case_converter.INFO
+        .Timestamp => oddkit.tools.timestamp.INFO
+        .Url => oddkit.tools.url_encoder.INFO
+        .Uuid => oddkit.tools.uuid_generator.INFO
+        .Number => oddkit.tools.number_converter.INFO
+        .Jwt => oddkit.tools.jwt_decoder.INFO
+        .Diff => oddkit.tools.text_diff.INFO
+        .Regex => oddkit.tools.regex_tester.INFO
     }
 }
 
@@ -70,10 +99,31 @@ pub fn Tool.draw(tool: Tool, s: ToolStates, mut v: ui.View<ToolMsg>, t: oddkit.s
         .Case => v.scope("case", { move m: oddkit.tools.case_converter.Msg => ToolMsg.Case(move m) }) { mut v =>
             oddkit.tools.case_converter.draw(s.case, mut v, t)
         }
+        .Timestamp => v.scope("timestamp", { move m: oddkit.tools.timestamp.Msg => ToolMsg.Timestamp(move m) }) { mut v =>
+            oddkit.tools.timestamp.draw(s.timestamp, mut v, t)
+        }
+        .Url => v.scope("url", { move m: oddkit.tools.url_encoder.Msg => ToolMsg.Url(move m) }) { mut v =>
+            oddkit.tools.url_encoder.draw(s.url, mut v, t)
+        }
+        .Uuid => v.scope("uuid", { move m: oddkit.tools.uuid_generator.Msg => ToolMsg.Uuid(move m) }) { mut v =>
+            oddkit.tools.uuid_generator.draw(s.uuid, mut v, t)
+        }
+        .Number => v.scope("number", { move m: oddkit.tools.number_converter.Msg => ToolMsg.Number(move m) }) { mut v =>
+            oddkit.tools.number_converter.draw(s.number, mut v, t)
+        }
+        .Jwt => v.scope("jwt", { move m: oddkit.tools.jwt_decoder.Msg => ToolMsg.Jwt(move m) }) { mut v =>
+            oddkit.tools.jwt_decoder.draw(s.jwt, mut v, t)
+        }
+        .Diff => v.scope("diff", { move m: oddkit.tools.text_diff.Msg => ToolMsg.Diff(move m) }) { mut v =>
+            oddkit.tools.text_diff.draw(s.diff, mut v, t)
+        }
+        .Regex => v.scope("regex", { move m: oddkit.tools.regex_tester.Msg => ToolMsg.Regex(move m) }) { mut v =>
+            oddkit.tools.regex_tester.draw(s.regex, mut v, t)
+        }
     }
 }
 
-pub fn ToolStates.update(mut s: ToolStates, move msg: ToolMsg, mut cmds: ui.Cmds<ToolMsg>, mut clip: oddkit.shared.Clipboard) {
+pub fn ToolStates.update(mut s: ToolStates, move msg: ToolMsg, mut cmds: ui.Cmds<ToolMsg>, mut clip: oddkit.shared.Clipboard) needs { std.sys.Clock, std.sys.Random } {
     match move msg {
         .Json(m) => {
             let sub: ui.Cmds<oddkit.tools.json_formatter.Msg> = ui.Cmds.new()
@@ -89,6 +139,41 @@ pub fn ToolStates.update(mut s: ToolStates, move msg: ToolMsg, mut cmds: ui.Cmds
             let sub: ui.Cmds<oddkit.tools.case_converter.Msg> = ui.Cmds.new()
             oddkit.tools.case_converter.update(mut s.case, move m, mut sub, mut clip)
             oddkit.shared.forward(move sub, mut cmds, { move m => ToolMsg.Case(move m) })
+        }
+        .Timestamp(m) => {
+            let sub: ui.Cmds<oddkit.tools.timestamp.Msg> = ui.Cmds.new()
+            oddkit.tools.timestamp.update(mut s.timestamp, move m, mut sub, mut clip)
+            oddkit.shared.forward(move sub, mut cmds, { move m => ToolMsg.Timestamp(move m) })
+        }
+        .Url(m) => {
+            let sub: ui.Cmds<oddkit.tools.url_encoder.Msg> = ui.Cmds.new()
+            oddkit.tools.url_encoder.update(mut s.url, move m, mut sub, mut clip)
+            oddkit.shared.forward(move sub, mut cmds, { move m => ToolMsg.Url(move m) })
+        }
+        .Uuid(m) => {
+            let sub: ui.Cmds<oddkit.tools.uuid_generator.Msg> = ui.Cmds.new()
+            oddkit.tools.uuid_generator.update(mut s.uuid, move m, mut sub, mut clip)
+            oddkit.shared.forward(move sub, mut cmds, { move m => ToolMsg.Uuid(move m) })
+        }
+        .Number(m) => {
+            let sub: ui.Cmds<oddkit.tools.number_converter.Msg> = ui.Cmds.new()
+            oddkit.tools.number_converter.update(mut s.number, move m, mut sub, mut clip)
+            oddkit.shared.forward(move sub, mut cmds, { move m => ToolMsg.Number(move m) })
+        }
+        .Jwt(m) => {
+            let sub: ui.Cmds<oddkit.tools.jwt_decoder.Msg> = ui.Cmds.new()
+            oddkit.tools.jwt_decoder.update(mut s.jwt, move m, mut sub, mut clip)
+            oddkit.shared.forward(move sub, mut cmds, { move m => ToolMsg.Jwt(move m) })
+        }
+        .Diff(m) => {
+            let sub: ui.Cmds<oddkit.tools.text_diff.Msg> = ui.Cmds.new()
+            oddkit.tools.text_diff.update(mut s.diff, move m, mut sub, mut clip)
+            oddkit.shared.forward(move sub, mut cmds, { move m => ToolMsg.Diff(move m) })
+        }
+        .Regex(m) => {
+            let sub: ui.Cmds<oddkit.tools.regex_tester.Msg> = ui.Cmds.new()
+            oddkit.tools.regex_tester.update(mut s.regex, move m, mut sub, mut clip)
+            oddkit.shared.forward(move sub, mut cmds, { move m => ToolMsg.Regex(move m) })
         }
     }
 }

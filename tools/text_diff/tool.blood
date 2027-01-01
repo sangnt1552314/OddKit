@@ -1,0 +1,74 @@
+/// Text Diff: state and updates.
+namespace oddkit.tools.text_diff
+
+pub const INFO: oddkit.core.ToolInfo = oddkit.core.ToolInfo {
+    id: "text_diff"
+    name: "Text Diff"
+    description: "Compare two texts line by line."
+    category: .Text
+    keywords: "compare difference changes side by side lines"
+}
+
+@derive(Copy, Eq, Show)
+pub enum Side { Left, Right }
+
+pub struct State {
+    pub left: oddkit.shared.TextPane
+    pub right: oddkit.shared.TextPane
+    pub options: Options = Options {}
+    pub result: Option<Diff> = .None
+    pub status: oddkit.shared.Status = .Empty
+    pub copier: oddkit.shared.Copier
+}
+
+pub enum Msg {
+    Input { side: Side, change: ui.EditorChange }
+    Focus(ui.Id)
+    IgnoreWhitespace(bool)
+    IgnoreCase(bool)
+    Clear(Side)
+    Copy(Side)
+    CopyExpired(u64)
+}
+
+pub fn Side.label(s: Side) -> str { if s is .Left { "ORIGINAL" } else { "CHANGED" } }
+
+pub fn State.new() -> State {
+    State {
+        left: oddkit.shared.TextPane.new("${INFO.id}.left")
+        right: oddkit.shared.TextPane.new("${INFO.id}.right")
+        copier: oddkit.shared.Copier.new()
+    }
+}
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, mut clip: oddkit.shared.Clipboard) {
+    match move msg {
+        .Input { side: .Left, change } => if s.left.apply(change) { run(mut s) }
+        .Input { side: .Right, change } => if s.right.apply(change) { run(mut s) }
+        .Focus(id) => cmds.focus(id)
+        .IgnoreWhitespace(on) => { s.options.ignore_whitespace = on; run(mut s) }
+        .IgnoreCase(on) => { s.options.ignore_case = on; run(mut s) }
+        .Clear(side) => {
+            if side is .Left { s.left.clear() } else { s.right.clear() }
+            run(mut s)
+        }
+        .Copy(side) => {
+            let text = if side is .Left { s.left.text() } else { s.right.text() }
+            if !text.is_empty() {
+                s.copier.put(side.label(), move text, mut clip, mut cmds, { n => Msg.CopyExpired(n) })
+            }
+        }
+        .CopyExpired(n) => s.copier.expire(n)
+    }
+}
+
+priv fn run(mut s: State) {
+    s.result = .None
+    s.status = .Empty
+    if s.left.is_empty() && s.right.is_empty() { return }
+    let a = s.left.text()
+    let b = s.right.text()
+    let d = compare(a, b, s.options)
+    s.status = .Ok { text: summary(a, b, d) }
+    s.result = .Some(move d)
+}

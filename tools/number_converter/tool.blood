@@ -1,0 +1,53 @@
+/// Number Base Converter: state and updates.
+namespace oddkit.tools.number_converter
+
+pub const INFO: oddkit.core.ToolInfo = oddkit.core.ToolInfo {
+    id: "number_converter"
+    name: "Number Base"
+    description: "Convert whole numbers of up to 64 bits between bases."
+    category: .Encoding
+    keywords: "converter radix bin oct dec hex 0x 0b 0o integer"
+}
+
+pub struct State {
+    pub input: str = ""
+    /// The base the input is read in. `.None` goes by its prefix.
+    pub base: Option<Base> = .None
+    pub result: Option<Number> = .None
+    pub status: oddkit.shared.Status = .Empty
+    pub copier: oddkit.shared.Copier
+}
+
+pub enum Msg {
+    Input(str)
+    SetBase(Option<Base>)
+    Clear
+    Copy(Base)
+    CopyExpired(u64)
+}
+
+pub fn State.new() -> State { State { copier: oddkit.shared.Copier.new() } }
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, mut clip: oddkit.shared.Clipboard) {
+    match move msg {
+        .Input(text) => { s.input = move text; run(mut s) }
+        .SetBase(base) => { s.base = base; run(mut s) }
+        .Clear => { s.input = ""; run(mut s) }
+        .Copy(base) => if s.result is .Some(n) {
+            s.copier.put(base.label(), format(n, base), mut clip, mut cmds, { n => Msg.CopyExpired(n) })
+        }
+        .CopyExpired(n) => s.copier.expire(n)
+    }
+}
+
+priv fn run(mut s: State) {
+    s.result = .None
+    s.status = .Empty
+    if s.input.trim().is_empty() { return }
+    try {
+        s.result = .Some(parse(s.input, s.base)?)
+        s.status = .Ok { text: "Converted" }
+    } catch {
+        e => s.status = .Failed { text: e.message() }
+    }
+}

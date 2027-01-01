@@ -1,0 +1,28 @@
+/// UUID version 4 generation and formatting. Every random bit comes from `std.sys.Random`, which
+/// is the operating system's secure source in the app.
+namespace oddkit.tools.uuid_generator
+
+pub const COUNTS: [u64; 5] = [1, 5, 10, 50, 100]
+
+@derive(Copy, Eq, Show)
+pub struct Format {
+    pub uppercase: bool = false
+    pub hyphens: bool = true
+}
+
+pub fn generate(count: u64) -> Vec<std.Uuid> needs { std.sys.Random } fails { std.os.Errno } {
+    let out: Vec<std.Uuid> = []
+    for _ in 0..count { out.push(std.Uuid.v4()?) }
+    out
+}
+
+/// One UUID per line, without a final line break.
+pub fn format(ids: [std.Uuid], as: Format) -> str {
+    let out = ""
+    for i in 0..ids.len() {
+        if i > 0 { out.push("\n") }
+        out.push(ids[i].text())
+    }
+    if !as.hyphens { out = out.replace("-", "") }
+    if as.uppercase { std.text.upper(out) } else { move out }
+}

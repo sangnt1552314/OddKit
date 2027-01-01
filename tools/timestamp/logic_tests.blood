@@ -1,0 +1,124 @@
+namespace oddkit.tools.timestamp
+
+/// Like US Eastern around 2024: UTC-5, and UTC-4 from 10 March 07:00 UTC to 3 November 06:00 UTC.
+layer Eastern: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 1_700_000_000_123_000_000 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } {
+        if t.ns >= 1_710_054_000_000_000_000 && t.ns < 1_730_613_600_000_000_000 { -14400 } else { -18000 }
+    }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+priv fn number(src: str, unit: Unit) -> Result<std.time.Timestamp, TimeError> { try parse_timestamp(src, unit) }
+
+priv fn date_error(src: str, zone: Zone) -> Option<TimeError> needs { std.sys.Clock } {
+    try {
+        let _ = parse_date(src, zone)?
+        Option<TimeError>.None
+    } catch { e => .Some(e) }
+}
+
+test "timestamp: seconds and milliseconds name the same instant" {
+    provide { Eastern } {
+        let a = describe(parse_timestamp("1700000000", .Seconds)?)
+        assert a == describe(parse_timestamp(" 1700000000000 ", .Milliseconds)?)
+        assert a.utc == "Tue, 14 Nov 2023 22:13:20 UTC"
+        assert a.local == .Some("Tue, 14 Nov 2023 17:13:20 UTC-5")
+        assert a.iso == "2023-11-14T22:13:20Z"
+        assert a.seconds == "1700000000"
+        assert a.milliseconds == "1700000000000"
+    }
+}
+
+test "timestamp: zero, negative and fractional-second instants" {
+    provide { std.sys.Clock.Fixed } {
+        assert describe(parse_timestamp("0", .Seconds)?).iso == "1970-01-01T00:00:00Z"
+        assert describe(parse_timestamp("-1", .Seconds)?).iso == "1969-12-31T23:59:59Z"
+        let m = describe(parse_timestamp("-1", .Milliseconds)?)
+        assert m.seconds == "-1"
+        assert m.milliseconds == "-1"
+        assert m.iso == "1969-12-31T23:59:59.999Z"
+    }
+}
+
+test "timestamp: rejects what is not a whole number" {
+    for bad in ["", "-", "12a", "1.5", "1 000", "0x10", "１２"] {
+        assert number(bad, .Seconds) == .Err(TimeError.NotWhole)
+    }
+}
+
+test "timestamp: reports numbers outside the supported years" {
+    assert number("1700000000000", .Seconds) == .Err(TimeError.OutOfRange { unit: .Seconds })
+    assert number("99999999999999999999999", .Milliseconds) == .Err(TimeError.OutOfRange { unit: .Milliseconds })
+    assert number("9223372036", .Seconds) is .Ok(_)
+    assert number("-9223372037", .Seconds) is .Err(_)
+}
+
+test "timestamp: reads dates with and without a time and an offset" {
+    provide { Eastern } {
+        for same in ["2023-11-14 22:13:20", "2023-11-14T22:13:20", "2023-11-14T22:13:20Z", "2023-11-14 23:13:20+01:00"] {
+            assert parse_date(same, .Utc)?.ns == 1_700_000_000_000_000_000
+        }
+        assert parse_date("2023-11-14", .Utc)? == parse_date("2023-11-14 00:00", .Utc)?
+        assert parse_date("2023-11-14 17:13:20", .Local)?.ns == 1_700_000_000_000_000_000
+        // An offset in the text wins over the zone setting.
+        assert parse_date("2023-11-14T22:13:20Z", .Local)?.ns == 1_700_000_000_000_000_000
+    }
+}
+
+test "timestamp: local times around daylight saving" {
+    provide { Eastern } {
+        assert describe(parse_date("2024-03-10 01:59:59", .Local)?).iso == "2024-03-10T06:59:59Z"
+        assert describe(parse_date("2024-03-10 03:00:00", .Local)?).iso == "2024-03-10T07:00:00Z"
+        assert date_error("2024-03-10 02:30:00", .Local) == .Some(TimeError.Skipped)
+        // 01:30 happens twice; the first is still on summer time.
+        assert describe(parse_date("2024-11-03 01:30:00", .Local)?).iso == "2024-11-03T05:30:00Z"
+    }
+}
+
+test "timestamp: rejects impossible and malformed dates" {
+    provide { std.sys.Clock.Fixed } {
+        for bad in ["", "2023", "2023-02-29", "2023-13-01", "2023-01-01x", "2023-01-01 25:00", "2023-01-01 10", "14/11/2023", "2023-01-01T", "日本語日本語"] {
+            assert date_error(bad, .Utc) == .Some(TimeError.BadDate)
+        }
+        assert parse_date("2024-02-29", .Utc)?.ns > 0
+    }
+}
+
+test "timestamp: what the input shows for an instant reads back as that instant" {
+    provide { Eastern } {
+        let now = std.sys.Clock.wall()
+        assert parse_timestamp(timestamp_text(now, .Milliseconds), .Milliseconds)? == now
+        for zone in [Zone.Utc, Zone.Local] {
+            assert parse_date(date_text(now, zone)?, zone)?.ns == 1_700_000_000_000_000_000
+        }
+    }
+}
+
+test "timestamp: offset labels" {
+    assert oddkit.shared.offset_label(0) == "UTC+0"
+    assert oddkit.shared.offset_label(28800) == "UTC+8"
+    assert oddkit.shared.offset_label(-12600) == "UTC-3:30"
+    assert oddkit.shared.offset_label(20700) == "UTC+5:45"
+    assert oddkit.shared.offset_label(3900) == "UTC+1:05"
+}
+
+test "timestamp: the current-time button fills the input in the chosen form" {
+    provide { Eastern } {
+        let s = State.new()
+        let clip = oddkit.shared.Clipboard.new()
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        update(mut s, .SetUnit(.Milliseconds), mut cmds, mut clip)
+        update(mut s, .Now, mut cmds, mut clip)
+        assert s.input == "1700000000123"
+        update(mut s, .Copy(.Iso), mut cmds, mut clip)
+        assert clip.take() == .Some("2023-11-14T22:13:20.123Z")
+        update(mut s, .SetSource(.Date), mut cmds, mut clip)
+        assert s.input == "" && s.result is .None && s.status is .Empty
+        update(mut s, .Now, mut cmds, mut clip)
+        assert s.input == "2023-11-14 17:13:20"
+        update(mut s, .Input("soon"), mut cmds, mut clip)
+        assert s.status is .Failed { .. } && s.result is .None
+    }
+}

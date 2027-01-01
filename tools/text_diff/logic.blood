@@ -1,0 +1,110 @@
+/// Line-by-line comparison of two texts, laid out in rows for a side-by-side view.
+namespace oddkit.tools.text_diff
+
+@derive(Copy, Eq, Show)
+pub struct Options {
+    /// Compares lines with every space, tab and carriage return left out.
+    pub ignore_whitespace: bool = false
+    pub ignore_case: bool = false
+}
+
+/// `left` and `right` are line indexes into `Diff.left` and `Diff.right`.
+@derive(Copy, Eq, Show)
+pub enum Row {
+    Same { left: u64, right: u64 }
+    /// A removed line beside the added line that took its place.
+    Changed { left: u64, right: u64 }
+    Removed { left: u64 }
+    Added { right: u64 }
+    /// Unchanged lines left out of the view.
+    Gap { lines: u64 }
+}
+
+pub struct Diff {
+    pub left: Vec<str>
+    pub right: Vec<str>
+    pub rows: Vec<Row>
+    pub added: u64
+    pub removed: u64
+    pub same: u64
+}
+
+/// Unchanged lines kept on each side of a change.
+pub const CONTEXT: u64 = 3
+
+/// The lines of `text`, without their line breaks. A final line break does not start a line.
+pub fn lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' {
+            out.push(text[start..i].clone())
+            start = i + 1
+        }
+    }
+    if start < text.len() { out.push(text[start..text.len()].clone()) }
+    out
+}
+
+pub fn compare(a: str, b: str, options: Options) -> Diff {
+    let d = Diff { left: lines(a), right: lines(b), rows: [], added: 0, removed: 0, same: 0 }
+    let edits = diff.diff_lines(keys(d.left, options), keys(d.right, options))
+    for i in 0..edits.len() {
+        let e = edits[i]
+        match e.op {
+            .Equal => {
+                d.same += e.a_len
+                push_same(mut d.rows, e, i == 0, i + 1 == edits.len())
+            }
+            .Delete => {
+                d.removed += e.a_len
+                // The lines added right after share rows with these.
+                let paired = if i + 1 < edits.len() && edits[i + 1].op is .Insert { edits[i + 1].b_len } else { 0 }
+                for k in 0..e.a_len {
+                    d.rows.push(if k < paired { .Changed { left: e.a_start + k, right: edits[i + 1].b_start + k } } else { .Removed { left: e.a_start + k } })
+                }
+            }
+            .Insert => {
+                d.added += e.b_len
+                let paired = if i > 0 && edits[i - 1].op is .Delete { edits[i - 1].a_len } else { 0 }
+                for k in paired..std.num.max<u64>(e.b_len, paired) { d.rows.push(.Added { right: e.b_start + k }) }
+            }
+        }
+    }
+    d
+}
+
+/// What is compared: each line reduced as `options` say, with a line break after every one.
+priv fn keys(lines: [str], options: Options) -> str {
+    let out = std.text.Builder.new()
+    for line in lines {
+        for c in (if options.ignore_case { std.text.lower(line) } else { line.clone() }).chars() {
+            if !(options.ignore_whitespace && std.text.is_whitespace(c)) { out.push_char(c) }
+        }
+        out.push_byte('\n')
+    }
+    out.finish()
+}
+
+priv fn push_same(mut rows: Vec<Row>, e: diff.Edit, first: bool, last: bool) {
+    let head = if first { 0 } else { CONTEXT }
+    let tail = if last { 0 } else { CONTEXT }
+    // A gap takes a row itself, so it must stand for at least two lines.
+    let hide = e.a_len > head + tail + 1 && !(first && last)
+    for k in 0..e.a_len {
+        if hide && k == head { rows.push(.Gap { lines: e.a_len - head - tail }) }
+        if hide && k >= head && k < e.a_len - tail { continue }
+        rows.push(.Same { left: e.a_start + k, right: e.b_start + k })
+    }
+}
+
+/// One line on how the texts compare.
+pub fn summary(a: str, b: str, d: Diff) -> str {
+    if d.added == 0 && d.removed == 0 {
+        if a == b { return "The texts are identical" }
+        return "No differences, apart from what is ignored or a final line break"
+    }
+    "${count(d.added, "line")} added, ${count(d.removed, "line")} removed, ${d.same} unchanged"
+}
+
+pub fn count(n: u64, noun: str) -> str { if n == 1 { "1 ${noun}" } else { "${n} ${noun}s" } }

@@ -1,0 +1,24 @@
+/// Dates as people read them.
+namespace oddkit.shared
+
+/// `Tue, 14 Nov 2023 22:13:20 UTC`.
+pub fn utc_text(t: std.time.Timestamp) -> str { "${readable(std.time.utc(t))} UTC" }
+
+/// The same in the system's time zone, ending in its offset. `.None` if the zone is unknown.
+pub fn local_text(t: std.time.Timestamp) -> Option<str> needs { std.sys.Clock } {
+    try {
+        let offset = std.sys.Clock.zone_offset(t)?
+        Option.Some("${readable(std.time.at_offset(t, offset))} ${offset_label(offset)}")
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// `UTC+8`, `UTC-3:30`.
+pub fn offset_label(offset: i64) -> str {
+    let minutes = std.i64.abs(offset) / 60
+    let sign = if offset < 0 { "-" } else { "+" }
+    let rest = minutes % 60
+    if rest == 0 { return "UTC${sign}${minutes / 60}" }
+    "UTC${sign}${minutes / 60}:${if rest < 10 { "0" } else { "" }}${rest}"
+}
+
+priv fn readable(d: std.time.DateTime) -> str { std.time.format_civil(d, "%a, %d %b %Y %H:%M:%S") }

@@ -1,0 +1,29 @@
+/// UUID Generator: view.
+namespace oddkit.tools.uuid_generator
+
+pub fn draw(s: State, mut v: ui.View<Msg>, t: oddkit.shared.Theme) {
+    v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        oddkit.shared.caption(mut v, "count", "COUNT", t)
+        for n in COUNTS {
+            oddkit.shared.choice(mut v, "${n}", "${n}", s.count == n, t, .SetCount(n))
+        }
+        v.space()
+        oddkit.shared.toggle(mut v, "upper", "Uppercase", s.format.uppercase, t, .SetUppercase(!s.format.uppercase))
+        oddkit.shared.toggle(mut v, "hyphens", "Hyphens", s.format.hyphens, t, .SetHyphens(!s.format.hyphens))
+    }
+    v.row("run", ui.Box {}) { mut v =>
+        oddkit.shared.button(mut v, "generate", if s.count == 1 { "Generate UUID" } else { "Generate ${s.count} UUIDs" }, .Plain, t, .Generate)
+    }
+    v.col("io", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+        v.row("output_head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+            oddkit.shared.caption(mut v, "label", "UUIDS", t)
+            v.space()
+            if !s.output.is_empty() {
+                oddkit.shared.button(mut v, "clear", "Clear", .Quiet, t, .Clear)
+                oddkit.shared.button(mut v, "copy", s.copier.label("output"), .Quiet, t, .Copy)
+            }
+        }
+        oddkit.shared.text_panel(mut v, "output", "Generated UUIDs appear here", s.output, t, { id => Msg.Focus(id) }, { move c => Msg.Output(move c) })
+        oddkit.shared.status_line(mut v, s.status, t)
+    }
+}

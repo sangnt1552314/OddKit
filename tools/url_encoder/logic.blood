@@ -1,0 +1,61 @@
+/// Percent-encoding for UTF-8 text.
+namespace oddkit.tools.url_encoder
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Encode, Decode }
+
+@derive(Copy, Eq, Show)
+pub enum Style {
+    /// RFC 3986: only letters, digits and `-._~` stay as they are, and a space is `%20`.
+    Component
+    /// `application/x-www-form-urlencoded`: a space is `+`.
+    Form
+}
+
+/// `position` starts at 1 and counts characters of the input.
+@derive(Copy, Eq, Show)
+pub enum UrlError {
+    BadEscape { position: u64 }
+    /// The escapes are well formed, but the bytes they name are not UTF-8 text.
+    NotText
+}
+
+pub fn UrlError.message(e: UrlError) -> str {
+    match e {
+        .BadEscape { position } => "Invalid escape at position ${position}: `%` needs two hexadecimal digits after it"
+        .NotText => "The decoded data is not UTF-8 text"
+    }
+}
+
+pub fn convert(src: str, mode: Mode, style: Style) -> str fails { UrlError } {
+    match mode {
+        .Encode => encode(src, style)
+        .Decode => decode(src, style)?
+    }
+}
+
+pub fn encode(src: str, style: Style) -> str {
+    std.enc.percent_encode(src, if style is .Form { .Form } else { .Component })
+}
+
+/// Only `Form` reads `+` as a space.
+pub fn decode(src: str, style: Style) -> str fails { UrlError } {
+    let bytes = try {
+        if style is .Form { std.enc.percent_decode_form_bytes(src)? } else { std.enc.percent_decode_bytes(src)? }
+    } catch {
+        std.Malformed { at } => { fail .BadEscape { position: position_of(src, at) } }
+    }
+    std.text.from_utf8(bytes) catch { std.Malformed { .. } => { fail .NotText } }
+}
+
+/// The one-based character position of the last `%` at or before byte `at`.
+priv fn position_of(src: str, at: u64) -> u64 {
+    let seen: u64 = 0
+    let position: u64 = 1
+    for i in 0..src.len() {
+        if i > at { break }
+        if src.is_char_boundary(i) { seen += 1 }
+        if src.byte(i) == '%' { position = seen }
+    }
+    position
+}

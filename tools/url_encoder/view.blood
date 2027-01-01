@@ -1,0 +1,17 @@
+/// URL Encoder / Decoder: view.
+namespace oddkit.tools.url_encoder
+
+pub fn draw(s: State, mut v: ui.View<Msg>, t: oddkit.shared.Theme) {
+    v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        oddkit.shared.choice(mut v, "encode", "Encode", s.mode is .Encode, t, .SetMode(.Encode))
+        oddkit.shared.choice(mut v, "decode", "Decode", s.mode is .Decode, t, .SetMode(.Decode))
+        v.space()
+        oddkit.shared.caption(mut v, "style", "SPACES", t)
+        oddkit.shared.choice(mut v, "component", "%20 (component)", s.style is .Component, t, .SetStyle(.Component))
+        oddkit.shared.choice(mut v, "form", "+ (form)", s.style is .Form, t, .SetStyle(.Form))
+    }
+    let hint = if s.mode is .Encode { "Paste or type text" } else { "Paste or type encoded text" }
+    v.scope("io", { move m: oddkit.shared.BenchMsg => Msg.Bench(move m) }) { mut v =>
+        s.bench.draw(mut v, hint, t)
+    }
+}

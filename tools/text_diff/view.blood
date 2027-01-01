@@ -1,0 +1,111 @@
+/// Text Diff: two inputs side by side, and the comparison below them.
+namespace oddkit.tools.text_diff
+
+/// Rows drawn at most, and characters drawn of one line. More would make typing slow.
+priv const MAX_ROWS: u64 = 400
+priv const MAX_CHARS: u64 = 400
+
+pub fn draw(s: State, mut v: ui.View<Msg>, t: oddkit.shared.Theme) {
+    v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        oddkit.shared.caption(mut v, "ignore", "IGNORE", t)
+        oddkit.shared.toggle(mut v, "space", "Whitespace", s.options.ignore_whitespace, t, .IgnoreWhitespace(!s.options.ignore_whitespace))
+        oddkit.shared.toggle(mut v, "case", "Case", s.options.ignore_case, t, .IgnoreCase(!s.options.ignore_case))
+    }
+    v.col("io", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+        v.row("inputs", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+            input(s, mut v, "left", .Left, t)
+            input(s, mut v, "right", .Right, t)
+        }
+        oddkit.shared.status_line(mut v, s.status, t)
+        v.col("result", ui.Box { h: .Fill, style: v.style(ui.Style {
+            radius: 8.0, bg: .Some(t.panel), border_w: 1.0, border: .Some(t.border), clip_children: true
+        }) }) { mut v =>
+            v.scroll("rows", ui.Box { h: .Fill, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+                if s.result is .Some(d) {
+                    for i in 0..std.num.min<u64>(d.rows.len(), MAX_ROWS) {
+                        v.row_ix(i, ui.Box {}) { mut v => row(d, d.rows[i], mut v, t) }
+                    }
+                    if d.rows.len() > MAX_ROWS {
+                        note(mut v, "more", "${count(d.rows.len() - MAX_ROWS, "more row")} not shown", t)
+                    }
+                } else {
+                    note(mut v, "hint", "The comparison appears here", t)
+                }
+            }
+        }
+    }
+}
+
+priv fn input(s: State, mut v: ui.View<Msg>, key: str, side: Side, t: oddkit.shared.Theme) {
+    let pane = if side is .Left { s.left } else { s.right }
+    v.col(key, ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+            oddkit.shared.caption(mut v, "label", side.label(), t)
+            v.space()
+            if !pane.is_empty() {
+                oddkit.shared.button(mut v, "clear", "Clear", .Quiet, t, .Clear(side))
+                oddkit.shared.button(mut v, "copy", s.copier.label(side.label()), .Quiet, t, .Copy(side))
+            }
+        }
+        oddkit.shared.text_panel(mut v, "input", "Paste or type text", pane, t, { id => Msg.Focus(id) }, { move c => Msg.Input { side, change: move c } })
+    }
+}
+
+priv fn note(mut v: ui.View<Msg>, key: str, text: str, t: oddkit.shared.Theme) {
+    v.text_box(key, text, .Fill, .Hug, v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.xy(12.0, 4.0)
+    }))
+}
+
+priv fn row(d: Diff, r: Row, mut v: ui.View<Msg>, t: oddkit.shared.Theme) {
+    let gone = ui.Color.over_srgb(t.panel, t.danger, 0.20)
+    let new = ui.Color.over_srgb(t.panel, t.ok, 0.20)
+    let none = t.tint(t.panel, 0.03)
+    match r {
+        .Same { left, right } => {
+            cell(mut v, "l", d.left, .Some(left), " ", t.panel, t)
+            cell(mut v, "r", d.right, .Some(right), " ", t.panel, t)
+        }
+        .Changed { left, right } => {
+            cell(mut v, "l", d.left, .Some(left), "-", gone, t)
+            cell(mut v, "r", d.right, .Some(right), "+", new, t)
+        }
+        .Removed { left } => {
+            cell(mut v, "l", d.left, .Some(left), "-", gone, t)
+            cell(mut v, "r", d.right, .None, " ", none, t)
+        }
+        .Added { right } => {
+            cell(mut v, "l", d.left, .None, " ", none, t)
+            cell(mut v, "r", d.right, .Some(right), "+", new, t)
+        }
+        .Gap { lines } => note(mut v, "gap", "··· ${count(lines, "unchanged line")}", t)
+    }
+}
+
+/// One side of a row: line number, sign and text. `at` is `.None` where this side has no line.
+priv fn cell(mut v: ui.View<Msg>, key: str, lines: [str], at: Option<u64>, sign: str, bg: ui.Color, t: oddkit.shared.Theme) {
+    let style = v.style(ui.Style { bg: .Some(bg), pad: ui.Insets.xy(8.0, 2.0) })
+    v.row(key, ui.Box { h: .Fill, min_h: 20.0, gap: 8.0, style }) { mut v =>
+        if at is .Some(i) {
+            v.text_box("number", "${i + 1}", .Fixed(34.0), .Hug, v.style(ui.Style {
+                font: ui.Font.aligned(12.0, ui.FACE_MONO, .Right), color: .Some(t.muted)
+            }))
+            let mono = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(t.text) })
+            v.text_box("sign", sign, .Fixed(8.0), .Hug, mono)
+            v.text_box("text", shown(lines[i]), .Fill, .Hug, mono)
+        }
+    }
+}
+
+/// A line as it is drawn: cut short if it is very long, with a carriage return made visible.
+priv fn shown(line: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in line.chars() {
+        if n == MAX_CHARS { out.push("…"); break }
+        let code: u32 = c
+        if code == '\r' { out.push("␍") } else if code == '\t' { out.push("    ") } else { out.push_char(c) }
+        n += 1
+    }
+    out
+}

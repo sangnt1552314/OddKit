@@ -1,0 +1,64 @@
+namespace oddkit.tools.uuid_generator
+
+layer NoRandom: std.sys.Random {
+    fn bytes(_n: u64) -> Vec<u8> fails { std.os.Errno } { fail std.os.Errno { code: std.os.EIO } }
+}
+
+test "uuid: generates the number asked for, all version 4 and all different" {
+    provide { std.sys.Random.Live } {
+        for count in COUNTS {
+            let ids = generate(count)?
+            assert ids.len() == count
+            for i in 0..ids.len() {
+                assert ids[i].version() == 4
+                assert ids[i].lo >> 62 == 2
+                for j in 0..i { assert ids[i] != ids[j] }
+            }
+        }
+        assert generate(0)?.is_empty()
+    }
+}
+
+test "uuid: formats case and hyphens" {
+    let ids = [std.Uuid.parse("f81d4fae-7dec-41d0-a765-00a0c91e6bf6")?]
+    assert format(ids, Format {}) == "f81d4fae-7dec-41d0-a765-00a0c91e6bf6"
+    assert format(ids, Format { uppercase: true }) == "F81D4FAE-7DEC-41D0-A765-00A0C91E6BF6"
+    assert format(ids, Format { hyphens: false }) == "f81d4fae7dec41d0a76500a0c91e6bf6"
+    assert format(ids, Format { uppercase: true, hyphens: false }) == "F81D4FAE7DEC41D0A76500A0C91E6BF6"
+}
+
+test "uuid: a batch is one per line, and none is empty" {
+    let one = std.Uuid.nil()
+    assert format([one, one], Format {}) == "${one.text()}\n${one.text()}"
+    assert format([], Format {}) == ""
+}
+
+test "uuid: changing the format keeps the same UUIDs, and copy takes what is shown" {
+    provide { std.sys.Random.Live } {
+        let s = State.new()
+        let clip = oddkit.shared.Clipboard.new()
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        update(mut s, .Copy, mut cmds, mut clip)
+        assert clip.take() is .None
+        update(mut s, .SetCount(5), mut cmds, mut clip)
+        update(mut s, .Generate, mut cmds, mut clip)
+        let before = s.output.text()
+        update(mut s, .SetUppercase(true), mut cmds, mut clip)
+        assert s.output.text() == std.text.upper(before)
+        update(mut s, .Copy, mut cmds, mut clip)
+        assert clip.take() == .Some(std.text.upper(before))
+        update(mut s, .Clear, mut cmds, mut clip)
+        assert s.output.is_empty() && s.status is .Empty
+    }
+}
+
+test "uuid: says so when the system has no random data" {
+    provide { NoRandom } {
+        let s = State.new()
+        let clip = oddkit.shared.Clipboard.new()
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        update(mut s, .Generate, mut cmds, mut clip)
+        assert s.status is .Failed { .. }
+        assert s.output.is_empty()
+    }
+}

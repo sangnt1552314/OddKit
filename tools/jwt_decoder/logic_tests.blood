@@ -1,0 +1,78 @@
+namespace oddkit.tools.jwt_decoder
+
+/// Builds an unsigned test token from JSON text.
+priv fn token(header: str, payload: str) -> str {
+    "${std.enc.base64_str(header, .UrlNoPad)}.${std.enc.base64_str(payload, .UrlNoPad)}.c2ln"
+}
+priv fn with_payload(payload: str) -> Token fails { JwtError } { decode(token("{\"alg\":\"HS256\"}", payload))? }
+priv fn error_of(src: str) -> Option<JwtError> {
+    try {
+        let _ = decode(src)?
+        Option<JwtError>.None
+    } catch { e => .Some(e) }
+}
+priv fn at(seconds: i64) -> std.time.Timestamp { std.time.Timestamp { ns: seconds * 1_000_000_000 } }
+
+/// The example token from RFC 7519, section 3.1, which has line breaks inside its JSON.
+priv const RFC_TOKEN: str = "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+
+test "jwt: decodes the RFC 7519 example" {
+    let t = decode(RFC_TOKEN)?
+    assert t.header == "{\n  \"typ\": \"JWT\",\n  \"alg\": \"HS256\"\n}"
+    assert t.payload == "{\n  \"iss\": \"joe\",\n  \"exp\": 1300819380,\n  \"http://example.com/is_root\": true\n}"
+    assert t.expires == .At(at(1300819380))
+    assert t.issued is .Absent && t.not_before is .Absent
+}
+
+test "jwt: accepts a Bearer prefix, wrapped lines and an empty signature" {
+    let plain = decode(RFC_TOKEN)?
+    assert decode("Bearer ${RFC_TOKEN}\n")? == plain
+    assert decode("${RFC_TOKEN[0..20]}\n  ${RFC_TOKEN[20..RFC_TOKEN.len()]}")? == plain
+    assert decode("${std.enc.base64_str("{\"alg\":\"none\"}", .UrlNoPad)}.${std.enc.base64_str("{}", .UrlNoPad)}.")?.payload == "{}"
+}
+
+test "jwt: keeps Unicode text" {
+    assert with_payload("{\"name\":\"Zoë 日本\"}")?.payload == "{\n  \"name\": \"Zoë 日本\"\n}"
+}
+
+test "jwt: says what is wrong with a malformed token" {
+    assert error_of("") == .Some(JwtError.WrongParts { found: 0 })
+    assert error_of("abc") == .Some(JwtError.WrongParts { found: 1 })
+    assert error_of("a.b") == .Some(JwtError.WrongParts { found: 2 })
+    assert error_of("a.b.c.d") == .Some(JwtError.WrongParts { found: 4 })
+    assert error_of("a.b.c.d.e") == .Some(JwtError.Encrypted)
+    assert error_of("e+J9.e30.x") == .Some(JwtError.NotBase64 { part: .Header })
+    assert error_of("e30.!!!!.x") == .Some(JwtError.NotBase64 { part: .Payload })
+    assert error_of("_w.e30.x") == .Some(JwtError.NotText { part: .Header })
+    assert error_of(token("{}", "{oops}")) is .Some(JwtError.NotJson { .. })
+    assert error_of(token("[]", "{}")) == .Some(JwtError.NotObject { part: .Header })
+    assert error_of(token("{}", "\"text\"")) == .Some(JwtError.NotObject { part: .Payload })
+    assert error_of("..") is .Some(_)
+}
+
+test "jwt: reads date claims, and only real ones" {
+    let t = with_payload("{\"iat\":100,\"nbf\":150.5,\"exp\":200,\"deep\":{\"exp\":1}}")?
+    assert t.issued == .At(at(100))
+    assert t.not_before == .At(std.time.Timestamp { ns: 150_500_000_000 })
+    assert t.expires == .At(at(200))
+    let bad = with_payload("{\"iat\":\"soon\",\"nbf\":1e300,\"exp\":null}")?
+    assert bad.issued is .Unreadable && bad.not_before is .Unreadable && bad.expires is .Unreadable
+}
+
+test "jwt: expiry is exact to the second in the claim" {
+    let t = with_payload("{\"nbf\":150,\"exp\":200}")?
+    assert t.timing(at(149)) is .NotYet
+    assert t.timing(at(150)) is .Current
+    assert t.timing(at(199)) is .Current
+    assert t.timing(at(200)) is .Expired
+    assert with_payload("{}")?.timing(at(0)) is .NoExpiry
+    assert with_payload("{\"exp\":\"x\"}")?.timing(at(0)) is .UnreadableExpiry
+}
+
+test "jwt: knows when the timing changes next" {
+    let t = with_payload("{\"nbf\":150,\"exp\":200}")?
+    assert t.changes_in(at(100)) == .Some(std.time.seconds(50))
+    assert t.changes_in(at(150)) == .Some(std.time.seconds(50))
+    assert t.changes_in(at(200)) is .None
+    assert with_payload("{}")?.changes_in(at(0)) is .None
+}

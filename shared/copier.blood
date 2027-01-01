@@ -1,0 +1,25 @@
+/// Copy buttons for tools that show several values, each with its own "Copied" label.
+namespace oddkit.shared
+
+pub struct Copier {
+    /// Which value was copied last, or "" once its label has expired.
+    priv what: str = ""
+    /// Goes up with each copy, so only the latest one clears the label.
+    priv copies: u64 = 0
+}
+
+pub fn Copier.new() -> Copier { Copier {} }
+
+/// Queues `text` for the clipboard. Send `expired`'s message back to `Copier.expire`.
+pub fn Copier.put<Msg: std.Storable>(
+    mut c: Copier, what: str, move text: str, mut clip: Clipboard, mut cmds: ui.Cmds<Msg>, expired: |u64| -> Msg,
+) {
+    clip.put(move text)
+    c.what = what.clone()
+    c.copies += 1
+    cmds.after(std.time.millis(1500), expired(c.copies))
+}
+
+pub fn Copier.expire(mut c: Copier, n: u64) { if n == c.copies { c.what = "" } }
+
+pub fn Copier.label(c: Copier, what: str) -> str { if c.what == what { "Copied" } else { "Copy" } }

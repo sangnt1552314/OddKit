@@ -44,6 +44,12 @@ pub fn choice<Msg>(mut v: ui.View<Msg>, key: str, label: str, selected: bool, t:
     v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
 
+/// A button for an option that is on or off by itself, filled while it is on.
+pub fn toggle<Msg>(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: Theme, move msg: Msg) {
+    button(mut v, key, label, if on { .Active } else { .Plain }, t, move msg)
+    v.describe(if on { ui.CHECKED } else { 0 }, "")
+}
+
 /// A small heading above a panel or a group.
 pub fn caption<Msg>(mut v: ui.View<Msg>, key: str, label: str, t: Theme) {
     v.text(key, label, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(t.muted) }))
@@ -77,4 +83,52 @@ pub fn text_panel<Msg>(
             v.editor("text", hint, p.doc, p.owner, ui.EditorSpec { style: text }) { move c => send(move c) }
         }
     }
+}
+
+/// A single-line text field. `hint` shows while it is empty.
+pub fn line_field<Msg>(mut v: ui.View<Msg>, key: str, hint: str, value: str, t: Theme, send: |move str| -> Msg) {
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_MONO)
+        pad: ui.Insets.xy(12.0, 7.0)
+        radius: 8.0
+        bg: .Some(t.panel)
+        color: .Some(if value.is_empty() { t.muted } else { t.text })
+        caret_ink: .Some(t.text)
+        border_w: 1.0
+        border: .Some(t.border)
+        focus_for: v.scope_id().child(key)
+    })
+    v.field(key, hint, value, ui.FieldSpec { h: .Fixed(34.0), style }) { move text => send(move text) }
+}
+
+/// What `value_row` shows. `copy` is the copy button's label, from `Copier.label`.
+pub struct ValueRow { pub label: str, pub value: str, pub copy: str }
+
+/// One named value with its own copy button. Labels must differ within a view.
+pub fn value_row<Msg>(mut v: ui.View<Msg>, r: ValueRow, t: Theme, move msg: Msg) {
+    v.col(r.label, ui.Box {}) { mut v =>
+        v.row("row", ui.Box { min_h: 40.0, gap: 12.0, align: .Center }) { mut v =>
+            v.text_box("label", r.label, .Fixed(104.0), .Hug, v.style(ui.Style {
+                font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.muted)
+            }))
+            v.text_box("value", r.value, .Fill, .Hug, v.style(ui.Style {
+                font: ui.Font.sized(13.0, ui.FACE_MONO), color: .Some(t.text)
+            }))
+            button(mut v, "copy", r.copy, .Quiet, t, move msg)
+        }
+        v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.border) }) })
+    }
+}
+
+/// The line that says how the last run went.
+pub fn status_line<Msg>(mut v: ui.View<Msg>, status: Status, t: Theme) {
+    let (line, color) = match status {
+        .Empty => ("", t.muted)
+        .Ok { text } => ("✓ ${text}", t.ok)
+        .Failed { text } => ("✕ ${text}", t.danger)
+    }
+    v.text_box("status", line, .Fill, .Fixed(24.0), v.style(ui.Style {
+        pad: ui.Insets { left: 0.0, top: 5.0, right: 0.0, bottom: 0.0 }
+        font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(color)
+    }))
 }

@@ -1,0 +1,135 @@
+/// Reads what a JSON Web Token says. This is decoding, not verification: anyone can write a token
+/// that decodes, so nothing here says whether one is genuine.
+namespace oddkit.tools.jwt_decoder
+
+@derive(Copy, Eq, Show)
+pub enum Part { Header, Payload }
+
+@derive(Eq, Show)
+pub enum JwtError {
+    WrongParts { found: u64 }
+    Encrypted
+    NotBase64 { part: Part }
+    NotText { part: Part }
+    NotJson { part: Part, reason: str }
+    NotObject { part: Part }
+}
+
+pub fn Part.label(p: Part) -> str {
+    match p {
+        .Header => "header"
+        .Payload => "payload"
+    }
+}
+
+pub fn JwtError.message(e: JwtError) -> str {
+    match e {
+        .WrongParts { found } => "A JWT has three parts separated by dots; this has ${found}"
+        .Encrypted => "This is an encrypted token (JWE), which cannot be read without its key"
+        .NotBase64 { part } => "The ${part.label()} is not valid Base64URL"
+        .NotText { part } => "The ${part.label()} is not UTF-8 text"
+        .NotJson { part, reason } => "The ${part.label()} is not valid JSON: ${reason}"
+        .NotObject { part } => "The ${part.label()} is not a JSON object"
+    }
+}
+
+/// A date claim: seconds since 1970, which may have a fraction.
+@derive(Copy, Eq, Show)
+pub enum ClaimTime {
+    Absent
+    /// Present, but not a number, or outside the years 1677 to 2262.
+    Unreadable
+    At(std.time.Timestamp)
+}
+
+@derive(Eq, Show)
+pub struct Token {
+    /// Formatted JSON.
+    pub header: str
+    pub payload: str
+    pub issued: ClaimTime
+    pub not_before: ClaimTime
+    pub expires: ClaimTime
+}
+
+/// What the date claims alone say at some moment. It says nothing about the signature.
+@derive(Copy, Eq, Show)
+pub enum Timing { NoExpiry, UnreadableExpiry, Current, NotYet, Expired }
+
+pub fn decode(src: str) -> Token fails { JwtError } {
+    let text = pack(src)
+    let parts = text.split(".")
+    if parts.len() == 5 { fail .Encrypted }
+    if parts.len() != 3 { fail .WrongParts { found: if text.is_empty() { 0 } else { parts.len() } } }
+    let header = decode_part(parts[0], .Header)?
+    let payload = decode_part(parts[1], .Payload)?
+    Token {
+        issued: claim(payload, "iat")
+        not_before: claim(payload, "nbf")
+        expires: claim(payload, "exp")
+        header: move header
+        payload: move payload
+    }
+}
+
+/// Drops line breaks and spaces, and the `Bearer` a copied HTTP header starts with.
+priv fn pack(src: str) -> str {
+    let text = src.trim()
+    let from: u64 = if text.len() > 7 && std.text.lower(text[0..7]) == "bearer " { 7 } else { 0 }
+    let out = std.text.Builder.new()
+    for i in from..text.len() {
+        if !std.text.is_ascii_space(text.byte(i)) { out.push_byte(text.byte(i)) }
+    }
+    out.finish()
+}
+
+priv fn decode_part(src: str, part: Part) -> str fails { JwtError } {
+    let bytes = std.enc.base64_decode_vec(src, .UrlNoPad) catch { std.Malformed { .. } => { fail .NotBase64 { part } } }
+    let text = std.text.from_utf8(bytes) catch { std.Malformed { .. } => { fail .NotText { part } } }
+    let pretty = std.json.format_pretty(text) catch {
+        std.json.Bad { expected, .. } => { fail .NotJson { part, reason: "expected ${expected}" } }
+    }
+    if !pretty.starts_with("{") { fail .NotObject { part } }
+    pretty
+}
+
+/// The date in claim `name` of `payload`, which must be a valid JSON object.
+priv fn claim(payload: str, name: str) -> ClaimTime {
+    try {
+        let found = std.json.Cursor.new(payload).get_field(name)?
+        match found {
+            .None => ClaimTime.Absent
+            .Some(c) => to_time(c.as_f64()?)
+        }
+    } catch { std.json.Bad { .. } => .Unreadable }
+}
+
+/// Whole seconds are exact; a fraction is kept to the millisecond.
+priv fn to_time(seconds: f64) -> ClaimTime {
+    // `Timestamp` is 64-bit nanoseconds, which is a little over this many seconds either way.
+    if !(seconds >= -9_223_372_036.0 && seconds <= 9_223_372_036.0) { return .Unreadable }
+    .At(std.time.Timestamp { ns: std.f64.floor(seconds * 1000.0).to_i64() * 1_000_000 })
+}
+
+/// A token stops being current at the very second in `exp` (RFC 7519, section 4.1.4).
+pub fn Token.timing(t: Token, now: std.time.Timestamp) -> Timing {
+    if t.expires is .At(end) && now.ns >= end.ns { return .Expired }
+    if t.not_before is .At(start) && now.ns < start.ns { return .NotYet }
+    match t.expires {
+        .Absent => .NoExpiry
+        .Unreadable => .UnreadableExpiry
+        .At(_) => .Current
+    }
+}
+
+/// How long until `timing` can change, if it ever will.
+pub fn Token.changes_in(t: Token, now: std.time.Timestamp) -> Option<std.time.Duration> {
+    let next: Option<std.time.Duration> = .None
+    for time in [t.not_before, t.expires] {
+        if time is .At(at) && at.ns > now.ns {
+            let wait = std.time.between(now, at)
+            if next is .None || (next is .Some(n) && wait.ns < n.ns) { next = .Some(wait) }
+        }
+    }
+    next
+}

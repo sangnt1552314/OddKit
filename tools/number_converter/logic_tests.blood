@@ -1,0 +1,62 @@
+namespace oddkit.tools.number_converter
+
+priv fn read(src: str, base: Option<Base>) -> Result<Number, NumberError> { try parse(src, base) }
+
+priv fn all(src: str) -> Vec<str> fails { NumberError } {
+    let n = parse(src, .None)?
+    [format(n, b) for b in BASES]
+}
+
+test "number: every spelling of a number gives the same four forms" {
+    for src in ["255", "0xff", "0XFF", "0o377", "0b11111111", "+255", " 0xF_F ", "0b1111_1111"] {
+        assert all(src)? == ["0b11111111", "0o377", "255", "0xff"]
+    }
+}
+
+test "number: negative numbers keep a minus sign in every base" {
+    assert all("-10")? == ["-0b1010", "-0o12", "-10", "-0xa"]
+    assert all("-0xa")? == all("-10")?
+    assert all("-0")? == ["0b0", "0o0", "0", "0x0"]
+}
+
+test "number: a chosen base reads digits without a prefix" {
+    assert read("ff", .Some(Base.Hexadecimal)) == .Ok(Number { negative: false, magnitude: 255 })
+    assert read("0xff", .Some(Base.Hexadecimal)) == .Ok(Number { negative: false, magnitude: 255 })
+    assert read("101", .Some(Base.Binary)) == .Ok(Number { negative: false, magnitude: 5 })
+    assert read("17", .Some(Base.Octal)) == .Ok(Number { negative: false, magnitude: 15 })
+    // `b` is a hexadecimal digit, so this is not the binary prefix.
+    assert read("0b1", .Some(Base.Hexadecimal)) == .Ok(Number { negative: false, magnitude: 0xb1 })
+}
+
+test "number: names the digit that does not fit the base" {
+    assert read("0b102", .None) == .Err(NumberError.BadDigit { found: "2", base: .Binary })
+    assert read("0o8", .None) == .Err(NumberError.BadDigit { found: "8", base: .Octal })
+    assert read("12a", .None) == .Err(NumberError.BadDigit { found: "a", base: .Decimal })
+    assert read("0xfg", .None) == .Err(NumberError.BadDigit { found: "g", base: .Hexadecimal })
+    assert read("1.5", .None) == .Err(NumberError.BadDigit { found: ".", base: .Decimal })
+    assert read("--1", .None) == .Err(NumberError.BadDigit { found: "-", base: .Decimal })
+    assert read("１", .None) is .Err(_)
+}
+
+test "number: needs at least one digit" {
+    for src in ["", "-", "0x", "-0b", "_"] { assert read(src, .None) == .Err(NumberError.NoDigits) }
+}
+
+test "number: accepts the whole range and nothing outside it" {
+    assert all("18446744073709551615")?[3] == "0xffffffffffffffff"
+    assert all("-9223372036854775808")?[3] == "-0x8000000000000000"
+    for src in ["18446744073709551616", "-9223372036854775809", "0x10000000000000000", "999999999999999999999999999999"] {
+        assert read(src, .None) == .Err(NumberError.Overflow)
+    }
+    assert all("0x00000000000000000000001")?[2] == "1"
+}
+
+test "number: every form reads back as the same number" {
+    for src in ["0", "7", "-1", "4096", "18446744073709551615", "-9223372036854775808"] {
+        let n = parse(src, .None)?
+        for b in BASES {
+            assert parse(format(n, b), .None)? == n
+            assert parse(format(n, b), .Some(b))? == n
+        }
+    }
+}

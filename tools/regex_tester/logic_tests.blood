@@ -1,0 +1,102 @@
+namespace oddkit.tools.regex_tester
+
+priv fn find(pattern: str, text: str, flags: Flags = Flags {}) -> Outcome needs { std.sys.Clock } fails { RegexError } {
+    run(pattern, flags, text)?
+}
+priv fn texts(o: Outcome) -> Vec<str> { [m.text.clone() for m in o.matches] }
+priv fn error_of(pattern: str, text: str) -> Option<RegexError> needs { std.sys.Clock } {
+    try {
+        let _ = run(pattern, Flags {}, text)?
+        Option<RegexError>.None
+    } catch { e => .Some(e) }
+}
+
+test "regex: finds every match with its groups and place" {
+    provide { std.sys.Clock.Fixed } {
+        let o = find("(?<user>\\w+)@(\\w+)\\.com", "é ann@one.com\nbob@two.com")?
+        assert o.stopped is .Finished
+        assert o.matches == [
+            Match { start: 2, end: 13, line: 1, text: "ann@one.com", groups: [Group { name: "user", text: .Some("ann") }, Group { name: "2", text: .Some("one") }] },
+            Match { start: 14, end: 25, line: 2, text: "bob@two.com", groups: [Group { name: "user", text: .Some("bob") }, Group { name: "2", text: .Some("two") }] },
+        ]
+    }
+}
+
+test "regex: a group that took no part has no text, unlike an empty one" {
+    provide { std.sys.Clock.Fixed } {
+        let o = find("(a)|(b*)c", "c")?
+        assert o.matches[0].groups == [Group { name: "1", text: .None }, Group { name: "2", text: .Some("") }]
+    }
+}
+
+test "regex: earlier alternatives and lazy repeats win, as in Perl" {
+    provide { std.sys.Clock.Fixed } {
+        assert texts(find("a|ab", "ab")?) == ["a"]
+        assert texts(find("<.+?>", "<a><b>")?) == ["<a>", "<b>"]
+        assert texts(find("<.+>", "<a><b>")?) == ["<a><b>"]
+    }
+}
+
+test "regex: options" {
+    provide { std.sys.Clock.Fixed } {
+        assert texts(find("ab", "AB ab")?) == ["ab"]
+        assert texts(find("ab", "AB ab", Flags { ignore_case: true })?) == ["AB", "ab"]
+        assert texts(find("^\\w", "a\nb")?) == ["a"]
+        assert texts(find("^\\w$", "a\nb", Flags { multiline: true })?) == ["a", "b"]
+        assert texts(find("a.b", "a\nb")?).is_empty()
+        assert texts(find("a.b", "a\nb", Flags { dot_all: true })?) == ["a\nb"]
+        assert Flags { ignore_case: true, multiline: true, dot_all: true }.prefix() == "(?ims)"
+    }
+}
+
+test "regex: empty matches move on, without repeating or splitting characters" {
+    provide { std.sys.Clock.Fixed } {
+        assert texts(find("x*", "axé")?) == ["", "x", ""]
+        assert find("", "éa")?.matches.len() == 3
+        assert find("a", "")?.matches.is_empty()
+    }
+}
+
+test "regex: invalid patterns say where and why" {
+    provide { std.sys.Clock.Fixed } {
+        for bad in ["(", "a)", "[a", "*a", "a{3,1}", "\\"] {
+            assert error_of(bad, "x") is .Some(RegexError.Invalid { .. })
+        }
+        let .Some(.Invalid { position, reason }) = error_of("éa)", "x") else { assert false; return }
+        assert position == 3
+        assert !reason.is_empty()
+        // The options must not shift the position.
+        try { let _ = run("éa)", Flags { ignore_case: true }, "x")?; assert false } catch {
+            e => assert e == RegexError.Invalid { position, reason: reason.clone() }
+        }
+    }
+}
+
+test "regex: patterns that hang a backtracking engine finish" {
+    provide { std.sys.Clock.Live } {
+        let text = ""
+        for _ in 0..2000 { text.push("a") }
+        text.push("!")
+        for evil in ["(a+)+$", "(a|aa)+$", "(a*)*b", "(.*a){12}$"] {
+            assert find(evil, text)?.matches.is_empty()
+        }
+    }
+}
+
+test "regex: limits on size, matches and time" {
+    provide { std.sys.Clock.Fixed } {
+        let long = ""
+        for _ in 0..MAX_PATTERN + 1 { long.push("a") }
+        assert error_of(long, "") == .Some(RegexError.LongPattern)
+        assert error_of("((a{200}){200}){200}", "") is .Some(RegexError.Invalid { .. })
+        let text = ""
+        for _ in 0..200_000 { text.push("a") }
+        assert error_of("(a{150}b{150}){2}", text) == .Some(RegexError.TooMuchWork)
+        let many = find("a", text)?
+        assert many.matches.len() == MAX_MATCHES && many.stopped is .AtLimit
+    }
+    provide { std.sys.Clock.Test } {
+        std.sys.Clock.Test.set_step(std.time.millis(100))
+        assert find("a", "aaaaaaaaaa")?.stopped is .OutOfTime
+    }
+}

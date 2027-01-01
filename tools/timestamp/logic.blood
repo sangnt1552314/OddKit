@@ -1,0 +1,114 @@
+/// Unix timestamps to dates and back. `std.time.Timestamp` counts nanoseconds, so every date here
+/// is between the years 1677 and 2262.
+namespace oddkit.tools.timestamp
+
+@derive(Copy, Eq, Show)
+pub enum Unit { Seconds, Milliseconds }
+
+/// The zone a date without an offset is read in.
+@derive(Copy, Eq, Show)
+pub enum Zone { Utc, Local }
+
+@derive(Copy, Eq, Show)
+pub enum TimeError {
+    NotWhole
+    OutOfRange { unit: Unit }
+    BadDate
+    /// A local time that clocks skip when daylight saving starts.
+    Skipped
+    NoZone
+}
+
+pub fn TimeError.message(e: TimeError) -> str {
+    match e {
+        .NotWhole => "Enter a whole number, such as 1700000000"
+        .OutOfRange { unit: .Seconds } => "Out of range: dates go from 1677 to 2262. Is this in milliseconds?"
+        .OutOfRange { unit: .Milliseconds } => "Out of range: dates go from 1677 to 2262"
+        .BadDate => "Enter a real date such as 2026-03-14, 2026-03-14 15:09:26 or 2026-03-14T15:09:26+01:00"
+        .Skipped => "This local time does not exist: the clocks skip it for daylight saving"
+        .NoZone => "The system did not give a local time zone"
+    }
+}
+
+/// One instant, written in every way the tool shows. `local` is `.None` if the zone is unknown.
+@derive(Eq, Show)
+pub struct Moment {
+    pub utc: str
+    pub local: Option<str>
+    pub iso: str
+    pub seconds: str
+    pub milliseconds: str
+}
+
+priv const NS_PER_S: i64 = 1_000_000_000
+priv const NS_PER_MS: i64 = 1_000_000
+priv const DAY_NS: i64 = 86_400_000_000_000
+
+pub fn parse_timestamp(src: str, unit: Unit) -> std.time.Timestamp fails { TimeError } {
+    try {
+        let n = std.text.parse_i64(src.trim())?
+        std.time.Timestamp { ns: n.checked_mul(if unit is .Seconds { NS_PER_S } else { NS_PER_MS })? }
+    } catch {
+        std.Malformed { .. } => { fail .NotWhole }
+        std.Overflow {} => { fail .OutOfRange { unit } }
+    }
+}
+
+/// Reads `YYYY-MM-DD`, optionally followed by a time and an offset. `zone` applies only when the
+/// text has no offset of its own. A local time that happens twice means the first one.
+pub fn parse_date(src: str, zone: Zone) -> std.time.Timestamp needs { std.sys.Clock } fails { TimeError } {
+    let (text, has_offset) = rfc3339(src.trim())?
+    let t = std.time.parse_rfc3339(text) catch { std.Malformed { .. } => { fail .BadDate } }
+    if has_offset || zone is .Utc { return t }
+    // `t` is the local clock reading as if it were UTC. Try the offsets in force around it.
+    for day in [-DAY_NS, DAY_NS] {
+        let offset = offset_at(std.time.Timestamp { ns: t.ns.saturating_add(day) })?
+        let guess = std.time.Timestamp { ns: t.ns.saturating_sub(offset * NS_PER_S) }
+        if offset_at(guess)? == offset { return guess }
+    }
+    fail .Skipped
+}
+
+/// Fills in what RFC 3339 requires and people leave out: the `T`, the time, the seconds and the
+/// offset. Returns whether the offset was there.
+priv fn rfc3339(src: str) -> (str, bool) fails { TimeError } {
+    if src.len() < 10 || !src.is_char_boundary(10) { fail .BadDate }
+    let date = src[0..10]
+    if src.len() == 10 { return ("${date}T00:00:00Z", false) }
+    if !(src.byte(10) == 'T' || src.byte(10) == 't' || src.byte(10) == ' ') { fail .BadDate }
+    let rest = src[11..src.len()]
+    let end = rest.len()
+    for i in 0..rest.len() {
+        let b = rest.byte(i)
+        if b == 'Z' || b == 'z' || b == '+' || b == '-' { end = i; break }
+    }
+    let clock = rest[0..end].trim()
+    let seconds = if clock.len() == 5 { ":00" } else { "" }
+    let offset = if end == rest.len() { "Z" } else { rest[end..rest.len()] }
+    ("${date}T${clock}${seconds}${offset}", end < rest.len())
+}
+
+priv fn offset_at(t: std.time.Timestamp) -> i64 needs { std.sys.Clock } fails { TimeError } {
+    std.sys.Clock.zone_offset(t) catch { std.sys.IoError { .. } => { fail .NoZone } }
+}
+
+pub fn describe(t: std.time.Timestamp) -> Moment needs { std.sys.Clock } {
+    Moment {
+        utc: oddkit.shared.utc_text(t)
+        local: oddkit.shared.local_text(t)
+        iso: std.time.format_rfc3339(t)
+        seconds: "${std.i64.div_floor(t.ns, NS_PER_S)}"
+        milliseconds: "${std.i64.div_floor(t.ns, NS_PER_MS)}"
+    }
+}
+
+/// The text the input holds for `t`: what `parse_timestamp` reads back.
+pub fn timestamp_text(t: std.time.Timestamp, unit: Unit) -> str {
+    "${std.i64.div_floor(t.ns, if unit is .Seconds { NS_PER_S } else { NS_PER_MS })}"
+}
+
+/// The text the input holds for `t`, to the second: what `parse_date` reads back.
+pub fn date_text(t: std.time.Timestamp, zone: Zone) -> str needs { std.sys.Clock } fails { TimeError } {
+    let offset: i64 = if zone is .Local { offset_at(t)? } else { 0 }
+    std.time.format_civil(std.time.at_offset(t, offset), "%F %T")
+}

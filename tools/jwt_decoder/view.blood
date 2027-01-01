@@ -1,0 +1,44 @@
+/// JWT Decoder: view.
+namespace oddkit.tools.jwt_decoder
+
+pub fn draw(s: State, mut v: ui.View<Msg>, t: oddkit.shared.Theme) {
+    v.col("io", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+        v.row("input_head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+            oddkit.shared.caption(mut v, "label", "TOKEN", t)
+            v.space()
+            if !s.input.is_empty() { oddkit.shared.button(mut v, "clear", "Clear", .Quiet, t, .Clear) }
+        }
+        v.col("token", ui.Box { h: .Fixed(76.0) }) { mut v =>
+            oddkit.shared.text_panel(mut v, "input", "Paste a JWT", s.input, t, { id => Msg.Focus(id) }, { move c => Msg.Input(move c) })
+        }
+        oddkit.shared.status_line(mut v, s.status, t)
+        let small = ui.Font.sized(12.5, ui.FACE_REGULAR)
+        v.text("notice", "Signature not verified. Anyone could have written this token.", v.style(ui.Style {
+            font: small, color: .Some(t.muted)
+        }))
+        for i in 0..s.dates.len() {
+            v.row(s.dates[i].label, ui.Box { min_h: 24.0, gap: 12.0, align: .Center }) { mut v =>
+                v.text_box("label", s.dates[i].label, .Fixed(104.0), .Hug, v.style(ui.Style { font: small, color: .Some(t.muted) }))
+                v.text_box("value", s.dates[i].text, .Fill, .Hug, v.style(ui.Style { font: small, color: .Some(t.text) }))
+            }
+        }
+        v.row("parts", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+            part(s, mut v, .Header, t)
+            part(s, mut v, .Payload, t)
+        }
+    }
+}
+
+priv fn part(s: State, mut v: ui.View<Msg>, which: Part, t: oddkit.shared.Theme) {
+    v.col(which.label(), ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+            oddkit.shared.caption(mut v, "label", std.text.upper(which.label()), t)
+            v.space()
+            if s.token is .Some(_) { oddkit.shared.button(mut v, "copy", s.copier.label(which.label()), .Quiet, t, .Copy(which)) }
+        }
+        match which {
+            .Header => oddkit.shared.text_panel(mut v, "json", "Header", s.header, t, { id => Msg.Focus(id) }, { move c => Msg.Output { part: .Header, change: move c } })
+            .Payload => oddkit.shared.text_panel(mut v, "json", "Payload", s.payload, t, { id => Msg.Focus(id) }, { move c => Msg.Output { part: .Payload, change: move c } })
+        }
+    }
+}

@@ -1,112 +1,124 @@
-# OddKit
+<p align="center">
+  <img src="assets/oddkit-logo.png" width="160" alt="OddKit">
+</p>
 
-**Little tools for everyday development.**
+<h1 align="center">OddKit</h1>
 
-OddKit is a small native desktop app that puts everyday developer utilities in one window. It is written in [Blood](https://github.com/anomalyco/blood) and drawn on the GPU by Blood's own `ui` library, with no web view.
+<p align="center">
+  <strong>Little tools for everyday development.</strong>
+</p>
 
-Everything runs on your computer. There are no accounts, telemetry or network requests, and the text you put into a tool is never saved.
+<p align="center">
+  Native. Offline-first. Built with Blood.
+</p>
+
+<p align="center">
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.2.0-bc394b" alt="Version 0.2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-555" alt="MIT license"></a>
+  <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/Blood-0.0.30-555" alt="Blood 0.0.30"></a>
+  <img src="https://img.shields.io/badge/macOS-15%2B%20Apple%20Silicon-555" alt="macOS 15 or newer on Apple Silicon">
+</p>
 
 ![The JSON Formatter in the dark theme](docs/screenshot-dark.png)
 
-![The Base64 tool in the light theme](docs/screenshot-light.png)
+OddKit puts the small jobs of a developer's day in one window: format some JSON, read a token, compare two snippets, turn a timestamp into a date. Nothing you paste leaves your computer.
+
+- **Native.** A real desktop app written in [Blood](https://github.com/anomalyco/blood) and drawn on the GPU, with no web view inside.
+- **Private and offline.** No accounts, no telemetry and no network requests. What you type is never saved.
+- **Small.** Ten independent tools that update as you type, built only on Blood's own packages.
 
 ## Tools
 
+**Data**
+
 | Tool | What it does |
 |---|---|
-| **JSON Formatter** | Formats with 2 spaces, 4 spaces or tabs, minifies, and validates. Errors give the line and column. Number spellings, escapes and key order stay as you wrote them. |
-| **Base64** | Encodes UTF-8 text and decodes it back. Decoding ignores line breaks and spaces. |
-| **Case Converter** | Converts between lowercase, UPPERCASE, camelCase, PascalCase, snake_case, kebab-case, CONSTANT_CASE and Title Case, one line at a time. |
+| JSON Formatter | Formats, minifies and validates, with the line and column of any error |
+| JWT Decoder | Shows a token's header, payload, dates and whether it has expired. It does not verify signatures |
 
-Results update as you type, and each tool keeps its text while you use another.
+**Encoding & Conversion**
 
-- <kbd>⌘F</kbd> moves to the tool search, and <kbd>Return</kbd> opens the first match.
-- The theme button in the status bar switches between Auto (follows macOS), Light and Dark.
+| Tool | What it does |
+|---|---|
+| Base64 | Encodes and decodes UTF-8 text |
+| Unix Timestamp | Converts seconds or milliseconds to UTC and local dates, and back |
+| URL Encoder | Percent-encodes and decodes, in component or form style |
+| Number Base | Converts between binary, octal, decimal and hexadecimal, from −2⁶³ to 2⁶⁴−1 |
 
-## Requirements
+**Generators**
+
+| Tool | What it does |
+|---|---|
+| UUID Generator | Makes up to 100 random version 4 UUIDs at a time |
+
+**Text**
+
+| Tool | What it does |
+|---|---|
+| Case Converter | Switches between camelCase, snake_case, Title Case and five more |
+| Text Diff | Compares two texts side by side, optionally ignoring whitespace or case |
+| Regex Tester | Lists matches and capture groups, and stays responsive on any pattern |
+
+Press <kbd>⌘F</kbd> to search the tools and <kbd>Return</kbd> to open the first match. Each tool keeps its contents while you use another.
+
+![Text Diff in the light theme](docs/screenshot-light.png)
+
+## Getting started
+
+OddKit is built from source; there are no downloads yet. You need:
 
 - macOS 15 or newer on Apple Silicon
 - Xcode Command Line Tools 16.3 or newer: `xcode-select --install`
-- Blood 0.0.30, the version pinned in `package.blood`:
+- Blood 0.0.30:
 
   ```sh
   curl -fsSL https://blood-lang.org/install.sh | sh
   export PATH="$HOME/.blood/bin:$PATH"
   ```
 
-Linux and Windows are not tested yet. Blood's `ui` supports both, Windows experimentally.
-
-## Build and run
+Then:
 
 ```sh
-blood run                # build and open the app
-blood build -o oddkit    # build an optimized program
-blood test               # run the tests
-blood check              # check types and ownership
-blood lint               # check style
+git clone https://github.com/sangnt1552314/OddKit.git
+cd OddKit
+blood run
 ```
 
-The first build downloads Blood's `ui` packages. After that, building works offline.
+`blood build -o oddkit` makes an optimized program. The first build downloads Blood's packages, and later builds work offline. Linux and Windows are untested.
 
-## How it is organized
+## Architecture
 
 ```text
-main.blood              starts the app
-core/
-  app.blood             window, main loop, clipboard writes
-  state.blood           app state and messages
-  registry.blood        the list of tools, their categories and search
-  caret.blood           keeps the caret in view in long text
-shell/
-  layout.blood          workspace and status bar
-  sidebar.blood         search and tool list
-shared/
-  workbench.blood       the input/output workspace that standard tools use
-  components.blood      buttons, captions and text panels
-  text_pane.blood       a text area's document and undo history
-  theme.blood           colors
-  settings.blood        the saved theme choice
-tools/
-  json_formatter/       logic.blood, tool.blood, view.blood, logic_tests.blood
-  base64/
-  case_converter/
+ Application Shell     window, sidebar, status bar
+         ↓
+   Tool Registry       the list of tools, and where messages go
+         ↓
+ Independent Tools     logic, state, view and tests for each
+         ↓
+ Shared Utilities      text panels, buttons, theme, clipboard
 ```
 
-Each tool has its own `State`, `Msg`, `update` and `draw`. The registry wraps those in one enum, and the rest of the app only talks to the registry, so the core knows nothing about what a tool does. Logic files are plain functions from text to text, with no UI.
-
-The only files OddKit touches are its own settings, in `~/Library/Application Support/OddKit/settings.json` on macOS. `package.blood` does not grant the `.Net` capability, so the compiler refuses OddKit code that uses Blood's network services.
-
-## Add a tool
-
-1. Create `tools/<your_tool>/` with the namespace `oddkit.tools.<your_tool>`.
-2. Write the processing in `logic.blood` as plain functions, and test them in `logic_tests.blood`.
-3. In `tool.blood`, define `INFO`, `State`, `State.new`, `Msg` and `update`.
-4. In `view.blood`, define `draw(s: State, mut v: ui.View<Msg>, t: oddkit.shared.Theme)`.
-5. Register it in `core/registry.blood`: add it to `Tool`, `TOOLS`, `ToolStates` and `ToolMsg`. The compiler then points to each `match` that needs a new line.
-
-There are two kinds of tool:
-
-- **Standard tools** turn one text into another. Keep an `oddkit.shared.Workbench` in your state, and it handles input, output, copy, clear and the status line. `tools/base64/` is the shortest example.
-- **Custom tools** draw whatever they need in `draw`. They don't need a `Workbench`.
-
-Run `blood check`, `blood test` and `blood lint` before you send a change.
-
-## Known limits
-
-- Blood is pre-alpha and changes between releases, so OddKit is pinned to one version. Read `blood guide upgrading` before you raise the pin.
-- Blood's `ui` does not report the system theme. OddKit asks macOS with the `defaults` command when it starts and when its window gains focus.
-- `core/caret.blood` and `core/app.blood` use a few parts of `ui` that are public but meant for internal use, because `ui` has no call to scroll to the caret yet. Check these first after an upgrade.
-- The build produces a plain program, not a signed `.app` bundle.
+Adding a tool means one new folder in `tools/` and a few lines in the registry; the compiler points out any you miss. [docs/architecture.md](docs/architecture.md) has the steps and the details.
 
 ## Roadmap
 
-None of these are started.
+Ideas, none of them started:
 
 - **Data:** JSON tree viewer, YAML converter, XML formatter, CSV viewer, SQL formatter, Markdown preview
-- **Encoding and conversion:** URL encoder, Unix timestamps, number bases, colors, byte sizes, HTML entities, Unicode inspector
-- **Text:** regex tester, text diff, text cleaner, string inspector, escape/unescape, slug generator, lorem ipsum
-- **Generators and inspectors:** UUID, mock data, JWT decoder, QR codes, hashes, cron explainer
-- **System:** ports, environment variables, `.env` diff, file metadata, HTTP status reference, cURL builder
+- **Encoding & Conversion:** colors, byte sizes, HTML entities, Unicode inspector
+- **Generators:** mock data, lorem ipsum, QR codes, hashes
+- **Text:** text cleaner, string inspector, escape and unescape, slugs
+- **System:** ports, environment variables, `.env` diff, file metadata, HTTP status reference, cURL builder, cron explainer
+
+## Contributing
+
+Bug reports, ideas and new tools are all welcome. For anything large, please open an [issue](https://github.com/sangnt1552314/OddKit/issues) first so we can talk it through. Before sending a pull request, run:
+
+```sh
+blood check
+blood test
+blood lint
+```
 
 ## License
 

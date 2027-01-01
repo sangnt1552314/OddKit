@@ -1,0 +1,113 @@
+/// Whole numbers in binary, octal, decimal and hexadecimal.
+///
+/// The range is -9223372036854775808 to 18446744073709551615: every signed and every unsigned
+/// 64-bit number. Negative numbers are written with a minus sign, not as two's complement.
+namespace oddkit.tools.number_converter
+
+@derive(Copy, Eq, Show)
+pub enum Base { Binary, Octal, Decimal, Hexadecimal }
+
+pub const BASES: [Base; 4] = [.Binary, .Octal, .Decimal, .Hexadecimal]
+
+/// The largest magnitude a negative number can have: 2^63.
+priv const MIN_MAGNITUDE: u64 = 9_223_372_036_854_775_808
+
+@derive(Copy, Eq, Show)
+pub struct Number { pub negative: bool, pub magnitude: u64 }
+
+@derive(Eq, Show)
+pub enum NumberError {
+    NoDigits
+    BadDigit { found: str, base: Base }
+    Overflow
+}
+
+pub fn NumberError.message(e: NumberError) -> str {
+    match e {
+        .NoDigits => "Enter at least one digit"
+        .BadDigit { found, base } => "`${found}` is not a ${std.text.lower(base.label())} digit"
+        .Overflow => "Out of range: numbers go from -9223372036854775808 to 18446744073709551615"
+    }
+}
+
+pub fn Base.label(b: Base) -> str {
+    match b {
+        .Binary => "Binary"
+        .Octal => "Octal"
+        .Decimal => "Decimal"
+        .Hexadecimal => "Hexadecimal"
+    }
+}
+
+pub fn Base.radix(b: Base) -> u64 {
+    match b {
+        .Binary => 2
+        .Octal => 8
+        .Decimal => 10
+        .Hexadecimal => 16
+    }
+}
+
+pub fn Base.prefix(b: Base) -> str {
+    match b {
+        .Binary => "0b"
+        .Octal => "0o"
+        .Decimal => ""
+        .Hexadecimal => "0x"
+    }
+}
+
+/// Reads an optional sign, an optional prefix and digits, which `_` may separate. With no `base`
+/// the prefix decides, and a number without one is decimal. With a `base`, only that base's own
+/// prefix is skipped, so `0b1` in hexadecimal is the digits 0, b and 1.
+pub fn parse(src: str, base: Option<Base>) -> Number fails { NumberError } {
+    let text = src.trim()
+    let negative = text.starts_with("-")
+    let rest = if negative || text.starts_with("+") { text[1..text.len()].clone() } else { text.clone() }
+    let (used, digits) = split_prefix(rest, base)
+    let radix = used.radix()
+    let magnitude: u64 = 0
+    let any = false
+    for c in digits.chars() {
+        let code: u32 = c
+        if code == '_' { continue }
+        let value = digit_value(code)
+        if value >= radix {
+            let found = ""
+            found.push_char(c)
+            fail .BadDigit { found: move found, base: used }
+        }
+        any = true
+        try {
+            magnitude = magnitude.checked_mul(radix)?
+            magnitude = magnitude.checked_add(value)?
+        } catch { std.Overflow {} => { fail .Overflow } }
+    }
+    if !any { fail .NoDigits }
+    if negative && magnitude > MIN_MAGNITUDE { fail .Overflow }
+    Number { negative: negative && magnitude > 0, magnitude }
+}
+
+priv fn split_prefix(text: str, base: Option<Base>) -> (Base, str) {
+    let head = if text.len() >= 2 && text.is_char_boundary(2) { std.text.lower(text[0..2]) } else { "" }
+    for b in BASES {
+        if b.prefix() != "" && head == b.prefix() && (base is .None || base == .Some(b)) {
+            return (b, text[2..text.len()].clone())
+        }
+    }
+    (base ?? .Decimal, text.clone())
+}
+
+/// 0 to 15 for a hexadecimal digit, and 255 for anything else.
+priv fn digit_value(code: u32) -> u64 {
+    if code >= '0' && code <= '9' { return (code - '0').to_u64() }
+    if code >= 'a' && code <= 'f' { return (code - 'a' + 10).to_u64() }
+    if code >= 'A' && code <= 'F' { return (code - 'A' + 10).to_u64() }
+    255
+}
+
+/// `n` in `base`, with the base's prefix after any minus sign.
+pub fn format(n: Number, base: Base) -> str {
+    let digits = std.bigint.BigInt.from_u64(n.magnitude).to_str_radix(base.radix().to_u32())
+    "${if n.negative { "-" } else { "" }}${base.prefix()}${digits}"
+}

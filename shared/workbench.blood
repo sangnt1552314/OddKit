@@ -90,14 +90,6 @@ pub fn Workbench.draw(b: Workbench, mut v: ui.View<BenchMsg>, input_hint: str, t
             }
         }
         text_panel(mut v, "output", "Output", b.output, t, { id => BenchMsg.Focus(id) }, { move c => BenchMsg.Output(move c) })
-        let (line, color) = match b.status {
-            .Empty => ("", t.muted)
-            .Ok { text } => ("✓ ${text}", t.ok)
-            .Failed { text } => ("✕ ${text}", t.danger)
-        }
-        v.text_box("status", line, .Fill, .Fixed(24.0), v.style(ui.Style {
-            pad: ui.Insets { left: 0.0, top: 5.0, right: 0.0, bottom: 0.0 }
-            font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(color)
-        }))
+        status_line(mut v, b.status, t)
     }
 }
