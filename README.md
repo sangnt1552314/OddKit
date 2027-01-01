@@ -8,6 +8,8 @@ Everything runs on your computer. There are no accounts, telemetry or network re
 
 ![The JSON Formatter in the dark theme](docs/screenshot-dark.png)
 
+![The Base64 tool in the light theme](docs/screenshot-light.png)
+
 ## Tools
 
 | Tool | What it does |
