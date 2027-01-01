@@ -65,7 +65,7 @@ Press <kbd>⌘F</kbd> to search the tools and <kbd>Return</kbd> to open the firs
 
 ## Getting started
 
-Download the app from the [v0.2.0 release](https://github.com/sangnt1552314/OddKit/releases/tag/v0.2.0), unzip it and drag `OddKit.app` into Applications. It needs macOS 15 or newer on Apple Silicon.
+Download the app from the [latest release](https://github.com/sangnt1552314/OddKit/releases/latest), unzip it and drag `OddKit.app` into Applications. It needs macOS 15 or newer on Apple Silicon.
 
 The app is not notarized by Apple, so macOS blocks it the first time. Open it once, then go to System Settings > Privacy & Security and choose Open Anyway.
 
