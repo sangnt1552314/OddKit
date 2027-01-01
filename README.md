@@ -84,7 +84,9 @@ cd OddKit
 blood run
 ```
 
-`blood build -o oddkit` makes an optimized program. The first build downloads Blood's packages, and later builds work offline. Linux and Windows are untested.
+To get a Mac app, run `./scripts/bundle-macos.sh` and drag `dist/OddKit.app` into Applications. It is meant for the Mac that built it: it is not notarized, so macOS warns about copies downloaded elsewhere.
+
+The first build downloads Blood's packages, and later builds work offline. Linux and Windows are untested.
 
 ## Architecture
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `scripts/bundle-macos.sh` builds `OddKit.app` with the OddKit icon.
+
 ## 0.2.0 - 2027-01-01
 
 ### Added

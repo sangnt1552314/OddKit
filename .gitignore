@@ -8,3 +8,4 @@
 *.obj
 /oddkit
 .DS_Store
+/dist/

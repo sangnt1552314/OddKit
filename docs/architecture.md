@@ -62,4 +62,4 @@ The only file OddKit writes is its own settings, in `~/Library/Application Suppo
 - Blood is pre-alpha and changes between releases, so OddKit is pinned to one version. Read `blood guide upgrading` before you raise the pin.
 - Blood's `ui` does not report the system theme. OddKit asks macOS with the `defaults` command when it starts and when its window gains focus.
 - `core/caret.blood` and `core/app.blood` use a few parts of `ui` that are public but meant for internal use, because `ui` has no call to scroll to the caret yet. Check these first after an upgrade.
-- The build produces a plain program, not a signed `.app` bundle.
+- `blood build` produces a plain program. `scripts/bundle-macos.sh` wraps it in `dist/OddKit.app` with an icon and an ad-hoc signature. Sharing the app without macOS warnings needs a Developer ID signature and notarization, which the script does not do.
